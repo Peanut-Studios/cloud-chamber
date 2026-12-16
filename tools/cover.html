@@ -1,23 +1,38 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="../game/css/style.css">
-<!-- itch.io cover, 630x500. Rendered by tools/cover.mjs. SAMPLE: stage your own game's scene. -->
+<!-- itch.io cover, 630x500. Rendered by tools/cover.mjs: the real Scene, with the bot playing Crossfire for a few seconds. -->
 <style>
-  html, body { margin: 0; width: 630px; height: 500px; overflow: hidden; background: #0b0910; }
-  #scene { position: absolute; left: -165px; top: -40px; width: 960px; height: 540px; image-rendering: pixelated; }
-  .shade { position: absolute; inset: 0; background: linear-gradient(rgba(11,9,16,.85) 0, rgba(11,9,16,0) 32%, rgba(11,9,16,0) 72%, rgba(11,9,16,.9) 100%); }
-  .title { position: absolute; top: 30px; left: 0; right: 0; text-align: center; font-family: 'Press Start 2P'; font-size: 44px; line-height: 1.25; color: #ffd23a; text-shadow: 5px 5px 0 #4a2f00; }
-  .tag { position: absolute; bottom: 22px; left: 0; right: 0; text-align: center; font-family: 'Press Start 2P'; font-size: 13px; color: #ece4f4; text-shadow: 2px 2px 0 #000; }
-  .floaters { display: none; }
+  html, body { margin: 0; width: 630px; height: 500px; overflow: hidden; background: #071d3a; }
+  .box { position: absolute; left: -120px; top: 70px; width: 870px; height: 489px; }
+  .box canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .shade { position: absolute; inset: 0; background: linear-gradient(#071d3a 0, rgba(7,29,58,.85) 16%, rgba(7,29,58,0) 36%, rgba(7,29,58,0) 78%, rgba(7,29,58,.92) 100%); }
+  .title { position: absolute; top: 22px; left: 0; right: 0; text-align: center; font-family: 'Big Shoulders Stencil'; font-weight: 800; font-size: 78px; line-height: .9; color: #eaf4ff; letter-spacing: 2px; text-shadow: 0 0 18px rgba(140,200,255,.55), 3px 3px 0 #04142b; }
+  .title span { display: block; font-size: 40px; letter-spacing: 16px; color: #8fd2ff; }
+  .tag { position: absolute; bottom: 20px; left: 0; right: 0; text-align: center; font-family: 'Plex Mono'; font-weight: 500; font-size: 17px; letter-spacing: 2px; color: #dcecff; text-shadow: 0 1px 0 #000; }
 </style></head>
-<body><canvas id="scene" width="320" height="180"></canvas><div class="shade"></div>
-<div class="title">SLIME<br>SMACK</div><div class="tag">SMACK IT BEFORE IT ESCAPES</div><div id="fl" class="floaters"></div>
+<body><div class="box"><canvas id="gl"></canvas><canvas id="ov"></canvas></div><div class="shade"></div>
+<div class="title">CLOUD<span>CHAMBER</span></div><div class="tag">BEND THE BEAM · SORT THE SWARM</div>
 <script type="module">
-import { Scene, loadSprites } from '../game/js/scene.js';
-const sp = await loadSprites(['slime', 'grass', 'tree'], '../game/assets/sprites/');
-await document.fonts.ready;
-const scene = new Scene(document.getElementById('scene'), sp, document.getElementById('fl'));
-scene.handle([{ type: 'spawn', lane: 2 }]);
-scene.update(0.5);
-scene.draw();
+import { Game } from '../game/js/logic.js';
+import { Bot } from '../game/js/bot.js';
+import { Scene } from '../game/js/scene.js';
+import { RULES } from '../game/js/data.js';
+await document.fonts.load('800 40px "Big Shoulders Stencil"');
+await document.fonts.load('500 16px "Plex Mono"');
+const scene = new Scene(document.getElementById('gl'), document.getElementById('ov'));
+scene.resize(870, 489, 1);
+const game = new Game(7, 4);
+const bot = new Bot({ seed: 3 });
+for (let i = 0; i < 60 * 9; i++) {
+  game.step(RULES.dt);
+  const act = bot.decide(game, RULES.dt);
+  if (act?.type === 'place') game.place(act.x, act.y);
+  else if (act?.type === 'flip') game.flip(act.id);
+  else if (act?.type === 'remove') game.remove(act.id);
+  scene.handle(game.events, game);
+  scene.update(RULES.dt, game);
+  if (i % 2 === 0 || i > 60 * 8) scene.draw(game);
+}
+scene.draw(game);
 document.body.dataset.ready = '1';
 </script></body></html>
