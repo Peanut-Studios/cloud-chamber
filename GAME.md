@@ -1,17 +1,16 @@
-# Game design
+# Game design: Cloud Chamber
 
-Fill this in before writing code. Keep it under one page. Mark guesses made without the person's input with **(guess)**.
-
-- **Title:**
-- **One-line pitch:**
-- **Core mechanic (the one verb):**
-- **Loop:** what one 1 to 3 minute run looks like
-- **Win / lose / score:**
-- **Controls:** mouse or tap first; keys as shortcuts
-- **Screen:** top bar (what it shows), the pixel play area (320x180 canvas), the panels around it, modals
-- **Art:** sprite list (from `art_sources/atlas` or a credited pack) and the canvas backdrop
-- **Juice:** hit flashes, particles, shake, floating numbers, sounds (if any)
-- **Out of scope:**
-- **Playtest bot:** how the bot plays, and what it checks
-
-(The sample "Slime Smack": smack the lane a slime pops out of before it escapes. 3 hearts; a wrong lane or an escape costs one. It speeds up. Score = slimes smacked.)
+- **Title:** Cloud Chamber (itch.io slug `cloud-chamber`)
+- **One-line pitch:** Bend roaring beams of charged particles with magnets you place by hand, and sort electrons, positrons, protons and alphas into their detectors before the clock runs out.
+- **Core mechanic (the one verb):** place magnets. A magnet is a disk of uniform field. Inside it a particle turns at ω = qB/m (the Lorentz force): positives one way, negatives the other, light ones tight, heavy ones wide. Click empty chamber to place, click a magnet to flip its polarity, drag to move, right-click to remove.
+- **Loop:** a run is 5 experiments (about 2 to 3 minutes). Each one opens with a one-line brief, then emitters pour 60 to 110 particles a second into the chamber, live. The player places and tunes a small budget of magnets while the beam flows. Fill every detector to clear; leftover seconds become bonus. Short break, next experiment.
+- **Win / lose / score:** clear all 5 to win. The clock running out on any experiment ends the run. Score = points per correct particle (e±1, p 2, α 3) + 10 per second left at each clear. Wrong particles knock a detector's count down. Best score saved locally.
+- **Real physics in it:** charge sign sets the turn direction, mass/charge sets the radius, slowing particles spiral inward (energy loss), gammas leave no track and convert into e⁻ e⁺ pairs (pair production), alphas leave thick short tracks. Magnets stack where they overlap.
+- **Controls:** mouse or tap. Keys: Space start, R reset magnets, M mute, Esc pause.
+- **Screen:** top bar (title, experiment n/5, score, time left, best). The chamber (16:9 WebGL canvas, full resolution, fills the stage panel). Right side: the experiment's brief, detector meters, magnets left, particle field guide (track look, charge, mass, tooltip). Modals: title, experiment brief, cleared, run over, won.
+- **Art:** cyanotype blueprint. Deep Prussian-blue paper with fibre texture and a white drafting grid; tracks are pale chalk-white condensation trails that linger and fade like a real cloud chamber; magnets, emitters and detectors are drawn as white technical line drawings with dimension ticks and stencil labels. No sprites. The play area is NOT pixel art (a deliberate change from the template: this game's look is high-resolution vector + GPU particles).
+- **GPU:** WebGL2. Tracks accumulate in a fading float framebuffer (persistence), drawn as line segments per particle per frame; tens of thousands of ambient condensation droplets drift in a vertex shader; bloom-ish glow; hit bursts and pair-production V's. 2D overlay canvas for the line drawings.
+- **Juice:** detector flashes and count ticks, floating +n, pair "V" flare, lead sparks, magnet placement ripple, screen-shake-free (it's a lab), Geiger-click audio density that follows the hit rate, clear fanfare.
+- **Audio:** WebAudio synthesized (no files): chamber hiss, Geiger clicks, magnet hum, UI ticks, clear and fail stings.
+- **Out of scope:** level editor, more than 5 experiments, upgrades, online scores, electric fields.
+- **Playtest bot:** searches magnet layouts by tracing test particles through the real physics (`trace` in logic.js), places its magnets by clicking the chamber (and clicking again to flip), then watches. Checks: physics rules, each experiment solvable by the bot, run length, idle player loses, balance over many seeds.

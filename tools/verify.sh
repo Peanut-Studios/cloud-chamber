@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== syntax"
-for f in game/js/*.js tests/*.mjs tools/*.mjs; do node --check "$f"; done
+for f in game/js/*.js game/js/gl/*.js tests/*.mjs tools/*.mjs; do node --check "$f"; done
 
 echo "== playtest (rules + bot runs)"
 node tests/playtest.mjs

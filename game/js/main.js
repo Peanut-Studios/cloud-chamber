@@ -1,132 +1,308 @@
-// Wires the rules (logic.js), the canvas (scene.js) and the page together.
-import { RULES } from './data.js';
+// Wires the rules (logic.js), the chamber renderer (scene.js), the sound (audio.js)
+// and the page (ui.js). Fixed-step simulation, pointer input on the overlay canvas.
+import { RULES, LEVELS, SPECIES } from './data.js';
 import { Game } from './logic.js';
-import { Scene, loadSprites, W, H } from './scene.js';
+import { Scene } from './scene.js';
+import { audio } from './audio.js';
+import * as ui from './ui.js';
 
-const $ = (id) => document.getElementById(id);
-const STEP = 1 / 60;
+const { $ } = ui;
+const STEP = RULES.dt;
+const BRIEF_SECS = 2.2;
+const BEST_KEY = 'cloud-chamber.best';
 const params = new URLSearchParams(location.search);
-const BEST_KEY = 'slime-smack.best'; // SAMPLE: rename per game
 
-const state = { phase: 'title', game: new Game(1) }; // title | play | over
-
+const state = { phase: 'title', game: null, paused: false, brief: 0, run: null }; // phase: title | play | over
 const bestScore = () => Number(localStorage.getItem(BEST_KEY) || 0);
 
-function render() {
+const overlay = $('overlay');
+const scene = new Scene($('gl'), overlay);
+
+// ---------- events from the rules ----------
+let agg = []; let aggT = 0;
+function dispatch(events) {
+  if (!events.length) return;
   const g = state.game;
-  $('score').textContent = `${g.score}`;
-  $('best').textContent = `${bestScore()}`;
-  let h = '';
-  for (let i = 0; i < RULES.hearts; i++) h += `<img src="assets/sprites/heart.png" class="px ${i < g.hearts ? '' : 'gone'}" alt="">`;
-  $('hearts').innerHTML = h;
+  scene.handle(events, g);
+  if (state.phase !== 'play') {
+    for (const e of events) if (e.type === 'level') ui.buildLevel(g);
+    return;
+  }
+  audio.handle(events, g);
+  for (const e of events) {
+    switch (e.type) {
+      case 'level':
+        ui.buildLevel(g);
+        state.brief = BRIEF_SECS;
+        ui.showBrief(g, BRIEF_SECS);
+        audio.ui('open');
+        break;
+      case 'hit': {
+        if (g.phase !== 'run') break;
+        ui.meterHit(e.det, e.good);
+        const a = agg[e.det] || (agg[e.det] = { pts: 0, bad: 0, x: 0, y: 0 });
+        if (e.good) { a.pts += SPECIES[e.s].points || 1; state.run.good++; } else { a.bad++; state.run.wrong++; }
+        a.x = e.x; a.y = e.y;
+        break;
+      }
+      case 'pair': state.run.pairs++; break;
+      case 'clear':
+        state.run.cleared++;
+        ui.banner('CLEARED', 'win', `+${e.bonus} time bonus`);
+        ui.toast(`Experiment ${e.level + 1} cleared · <b>+${e.bonus}</b>`, 'good');
+        ui.bump('chipScore');
+        break;
+      case 'over': endRun(false); break;
+      case 'won': endRun(true); break;
+      default: break;
+    }
+  }
 }
 
-function modal(html) { $('modalCard').innerHTML = html; $('modal').classList.add('on'); }
-function closeModal() { $('modal').classList.remove('on'); }
-function banner(text, kind = '') {
-  const el = $('banner');
-  el.className = `banner ${kind}`;
-  el.textContent = text;
-  void el.offsetWidth;
-  el.classList.add('show');
+function flushFloaters(dt) {
+  aggT -= dt;
+  if (aggT > 0) return;
+  aggT = 0.28;
+  agg.forEach((a, i) => {
+    if (!a) return;
+    const c = scene.toCss(a.x, a.y);
+    const box = $('stageWrap');
+    const x = Math.max(18, Math.min(box.clientWidth - 18, c.x));
+    const y = Math.max(16, Math.min(box.clientHeight - 16, c.y));
+    if (a.pts) ui.floater(x, y, `+${a.pts}`, 'good');
+    if (a.bad) ui.floater(x, y + (a.pts ? 16 : 0), `−${a.bad}`, 'bad');
+    agg[i] = null;
+  });
 }
+
+// Verbs push their events into game.events between steps: hand on only the new ones.
+function act(fn) {
+  const g = state.game;
+  const n = g.events.length;
+  const out = fn(g);
+  dispatch(g.events.slice(n));
+  return out;
+}
+
+// ---------- run flow ----------
+function newSeed() { return params.has('seed') ? Number(params.get('seed')) : Math.floor(Math.random() * 1e9); }
 
 function start() {
-  const seed = params.has('seed') ? Number(params.get('seed')) : Math.floor(Math.random() * 1e9);
-  state.game = new Game(seed);
+  audio.init();
+  audio.ui('start');
+  state.game = new Game(newSeed(), Math.min(LEVELS.length - 1, Number(params.get('level') || 0)));
   state.phase = 'play';
-  closeModal();
-  banner('GO!');
-  render();
+  state.paused = false;
+  state.run = { good: 0, wrong: 0, pairs: 0, cleared: 0 };
+  document.body.classList.remove('paused');
+  document.body.dataset.phase = 'play';
+  agg = [];
+  ui.closeModal();
+  scene.setHover(null); scene.setDrag(null);
+  dispatch(state.game.events.splice(0)); // the opening 'level' event
 }
 
-function smack(lane) {
-  if (state.phase !== 'play') return;
-  const hit = state.game.smack(lane);
-  scene.handle(state.game.events);
-  const btn = document.querySelector(`[data-lane="${lane}"]`);
-  btn.classList.add(hit ? 'flash' : 'miss');
-  setTimeout(() => btn.classList.remove('flash', 'miss'), 120);
-  render();
-  checkOver();
-}
-
-function checkOver() {
+function endRun(won) {
   const g = state.game;
-  if (!g.over || state.phase !== 'play') return;
   state.phase = 'over';
-  const newBest = g.score > bestScore();
+  document.body.dataset.phase = 'over';
+  ui.hideBrief();
+  scene.setHover(null); scene.setDrag(null); drag = null;
+  const prev = bestScore();
+  const newBest = g.score > prev;
   if (newBest) localStorage.setItem(BEST_KEY, String(g.score));
-  banner('GAME OVER', 'lose');
-  setTimeout(() => modal(`<h1>GAME OVER</h1><p>You smacked <b>${g.score}</b> slimes${newBest ? ' — new best!' : '.'}</p>
-    <button class="btn gold fight" data-act="start">PLAY AGAIN</button>`), 900);
-  render();
+  ui.banner(won ? 'RUN COMPLETE' : 'TIME', won ? 'win' : 'lose');
+  setTimeout(() => {
+    if (state.phase !== 'over' || state.game !== g) return;
+    ui.modal(ui.endHtml({ won, score: g.score, best: bestScore(), newBest, cleared: state.run.cleared, run: state.run, levelName: g.level.name }), won ? 'won' : 'lost');
+    audio.ui('open');
+    if (newBest) ui.toast(`New best: <b>${g.score}</b>`, 'gold');
+  }, 900);
 }
 
+function setPaused(on) {
+  if (state.phase !== 'play' || state.paused === on) return;
+  state.paused = on;
+  document.body.classList.toggle('paused', on);
+  if (on) { ui.modal(ui.pauseHtml(), 'pause'); audio.ui('open'); } else ui.closeModal();
+}
+
+function resetMagnets() {
+  if (state.phase !== 'play' || state.paused) return;
+  const ids = state.game.magnets.map((m) => m.id);
+  if (!ids.length) return;
+  act((g) => ids.forEach((id) => g.remove(id)));
+  ui.toast('Magnets returned to the tray');
+}
+
+function dismissBrief() { state.brief = 0; ui.hideBrief(); }
+const canAct = () => state.phase === 'play' && !state.paused && state.game.phase === 'run';
+
+// ---------- attract mode behind the title: a live demo beam ----------
+function demoGame() {
+  const g = new Game(7, 0);
+  g.place(118, 92, 1);
+  g.events.length = 0;
+  return g;
+}
+
+// ---------- pointer input on the overlay ----------
+let drag = null; // {id, sx, sy, moved, fresh, pointer, hold}
+let lastNoMag = 0;
+function worldAt(ev) {
+  const r = overlay.getBoundingClientRect();
+  return scene.toWorld(ev.clientX - r.left, ev.clientY - r.top);
+}
+const HIT_R = 12;
+
+overlay.addEventListener('contextmenu', (ev) => ev.preventDefault());
+overlay.addEventListener('pointerdown', (ev) => {
+  audio.init();
+  if (state.brief > 0) { dismissBrief(); return; } // the click that dismisses the brief does nothing else
+  if (!canAct()) return;
+  ev.preventDefault();
+  const p = worldAt(ev);
+  const g = state.game;
+  const m = g.magnetAt(p.x, p.y, HIT_R);
+  if (ev.button === 2) { if (m) act((gg) => gg.remove(m.id)); return; }
+  if (ev.button !== 0) return;
+  overlay.setPointerCapture?.(ev.pointerId);
+  if (m) {
+    drag = { id: m.id, sx: ev.clientX, sy: ev.clientY, ox: m.x - p.x, oy: m.y - p.y, moved: false, fresh: false, pointer: ev.pointerId };
+    if (ev.pointerType !== 'mouse') {
+      drag.hold = setTimeout(() => { if (drag && !drag.moved) { act((gg) => gg.remove(drag.id)); drag = null; scene.setDrag(null); } }, 520);
+    }
+    return;
+  }
+  if (g.magnetsLeft <= 0) {
+    if (performance.now() - lastNoMag > 1500) { lastNoMag = performance.now(); ui.toast('No magnets left · drag or right-click one to reuse it', 'bad'); ui.bump('tokens'); }
+    return;
+  }
+  const placed = act((gg) => gg.place(p.x, p.y, 1));
+  if (placed) {
+    drag = { id: placed.id, sx: ev.clientX, sy: ev.clientY, ox: 0, oy: 0, moved: false, fresh: true, pointer: ev.pointerId };
+    ui.bump('tokens');
+  }
+});
+
+overlay.addEventListener('pointermove', (ev) => {
+  if (!canAct()) { overlay.style.cursor = 'default'; scene.setHover(null); return; }
+  const p = worldAt(ev);
+  const g = state.game;
+  if (drag && ev.pointerId === drag.pointer) {
+    if (!drag.moved && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) > 5) {
+      drag.moved = true; clearTimeout(drag.hold); scene.setDrag(drag.id);
+    }
+    if (drag.moved) { g.move(drag.id, p.x + drag.ox, p.y + drag.oy); overlay.style.cursor = 'grabbing'; }
+    return;
+  }
+  const m = g.magnetAt(p.x, p.y, HIT_R);
+  if (m) { scene.setHover({ id: m.id }); overlay.style.cursor = 'grab'; } else if (g.magnetsLeft > 0) { scene.setHover({ x: p.x, y: p.y }); overlay.style.cursor = 'crosshair'; } else { scene.setHover(null); overlay.style.cursor = 'not-allowed'; }
+});
+
+function endDrag(ev, cancelled) {
+  if (!drag || ev.pointerId !== drag.pointer) return;
+  clearTimeout(drag.hold);
+  const d = drag; drag = null;
+  scene.setDrag(null);
+  if (!cancelled && !d.moved && !d.fresh && canAct()) act((g) => g.flip(d.id));
+}
+overlay.addEventListener('pointerup', (ev) => endDrag(ev, false));
+overlay.addEventListener('pointercancel', (ev) => endDrag(ev, true));
+overlay.addEventListener('pointerleave', () => { if (!drag) scene.setHover(null); });
+
+// ---------- buttons and keys ----------
+function setMuted(on) { // audio.js keeps the setting in localStorage
+  audio.setMuted(on);
+  document.body.classList.toggle('muted', audio.muted);
+}
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-act]');
+  if (!t) return;
+  audio.init();
+  audio.ui('click');
+  const a = t.dataset.act;
+  if (a === 'start') start();
+  else if (a === 'mute') setMuted(!audio.muted);
+  else if (a === 'reset') resetMagnets();
+  else if (a === 'pause') setPaused(!state.paused);
+  else if (a === 'resume') setPaused(false);
+});
+let lastHover = null;
+document.addEventListener('pointerover', (ev) => {
+  const b = ev.target.closest?.('.btn');
+  if (b && b !== lastHover && ev.pointerType === 'mouse') audio.ui('hover');
+  lastHover = b;
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.repeat) return;
+  audio.init();
+  if (ev.code === 'Space' || ev.code === 'Enter') {
+    ev.preventDefault();
+    if (state.phase !== 'play' && (state.phase === 'title' || ui.modalOpen())) start();
+    else if (state.brief > 0) dismissBrief();
+    else if (state.paused) setPaused(false);
+  } else if (ev.code === 'Escape' || ev.code === 'KeyP') setPaused(!state.paused);
+  else if (ev.code === 'KeyR') resetMagnets();
+  else if (ev.code === 'KeyM') setMuted(!audio.muted);
+});
+
+// ---------- the loop ----------
 let last = performance.now();
 let acc = 0;
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (state.phase === 'play') {
+  const g = state.game;
+  let running = false;
+  if (state.phase === 'title') {
+    running = true;
+    if (g.phase !== 'run' || g.timeLeft < 4) { state.game = demoGame(); ui.buildLevel(state.game); }
+  } else if (state.phase === 'play' && !state.paused) {
+    if (state.brief > 0) { state.brief -= dt; if (state.brief <= 0) dismissBrief(); } else running = true;
+  } else if (state.phase === 'over') running = true; // let the last tracks fly out
+  if (running) {
     acc += dt;
-    while (acc >= STEP) {
+    let n = 0;
+    while (acc >= STEP && n++ < 8) {
       acc -= STEP;
+      if (state.phase === 'over' && state.game.over) break;
       state.game.step(STEP);
-      scene.handle(state.game.events);
-      if (state.game.events.length) render();
-      checkOver();
+      dispatch(state.game.events);
     }
-  }
-  scene.update(dt);
-  scene.draw();
+    if (acc > STEP) acc = 0;
+  } else acc = 0;
+  flushFloaters(dt);
+  audio.update(state.phase === 'play' && !state.paused ? dt : 0, state.game);
+  scene.update(state.paused ? 0 : dt, state.game);
+  scene.draw(state.game);
+  ui.render(state.game, bestScore(), state.phase);
   requestAnimationFrame(frame);
 }
 
-document.addEventListener('click', (ev) => {
-  const t = ev.target.closest('[data-lane],[data-act]');
-  if (!t) return;
-  if (t.dataset.lane !== undefined) smack(Number(t.dataset.lane));
-  else if (t.dataset.act === 'start') start();
-});
-document.addEventListener('keydown', (ev) => {
-  const n = Number(ev.key);
-  if (n >= 1 && n <= RULES.lanes) smack(n - 1);
-  else if (ev.code === 'Space' && state.phase !== 'play') { ev.preventDefault(); start(); }
-});
-
-// Tooltips: any element with data-tip (HTML allowed).
-const tip = $('tip');
-document.addEventListener('mousemove', (ev) => {
-  const el = ev.target.closest('[data-tip]');
-  if (!el) { tip.classList.remove('on'); return; }
-  tip.innerHTML = el.dataset.tip;
-  tip.classList.add('on');
-  tip.style.left = `${Math.min(window.innerWidth - tip.offsetWidth - 8, ev.clientX + 14)}px`;
-  tip.style.top = `${Math.min(window.innerHeight - tip.offsetHeight - 8, ev.clientY + 16)}px`;
-});
-
-// Whole-number scale for the canvas so pixels stay square.
-function fit() {
-  const wide = window.innerWidth > 1060;
-  const avail = wide ? window.innerWidth - 32 - 14 - 420 : window.innerWidth - 40;
-  const availH = window.innerHeight - 70 - 140;
-  const s = Math.max(1, Math.min(4, Math.floor(avail / W), Math.max(2, Math.floor(availH / H))));
-  document.documentElement.style.setProperty('--s', s);
-  scene.scale = s;
-}
-
-$('lanes').innerHTML = Array.from({ length: RULES.lanes }, (_, i) => `<button class="btn lane" data-lane="${i}">SMACK<kbd>${i + 1}</kbd></button>`).join('');
-const sprites = await loadSprites(['slime', 'heart', 'coin', 'grass', 'tree']);
+// ---------- boot ----------
+ui.initTips();
+state.game = demoGame();
+ui.buildLevel(state.game);
+document.body.classList.toggle('muted', audio.muted);
 await document.fonts.ready;
-const scene = new Scene($('scene'), sprites, $('floaters'));
-fit();
-window.addEventListener('resize', fit);
-render();
-modal(`<div class="hero-row"><img src="assets/sprites/slime.png" class="px" alt=""></div><h1>SLIME<br>SMACK</h1>
-  <p>Smack the slime's lane before it escapes.</p><button class="btn gold fight" data-act="start">PLAY</button>`);
+ui.fit(scene);
+window.addEventListener('resize', () => ui.fit(scene));
+new ResizeObserver(() => ui.fit(scene)).observe(document.querySelector('.topbar'));
+ui.modal(ui.titleHtml(bestScore()), 'title');
+document.body.dataset.phase = 'title';
 requestAnimationFrame(frame);
 
 // Hooks for the browser smoke test (tests/smoke.mjs). Keep these.
-window.__pw = { state, start, smack };
+window.__pw = {
+  state, scene, start,
+  place: (x, y) => (canAct() ? act((g) => g.place(x, y, 1)) : null),
+  flip: (id) => (canAct() ? act((g) => g.flip(id)) : false),
+  remove: (id) => (canAct() ? act((g) => g.remove(id)) : false),
+  toClient(x, y) {
+    const r = overlay.getBoundingClientRect();
+    const c = scene.toCss(x, y);
+    return { x: r.left + c.x, y: r.top + c.y };
+  },
+};
 document.body.dataset.ready = '1';

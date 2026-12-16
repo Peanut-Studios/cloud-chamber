@@ -2,40 +2,89 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Slime Smack</title>
-<link rel="icon" href="assets/sprites/slime.png">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a2a52">
+<title>Cloud Chamber</title>
+<meta name="description" content="Bend beams of charged particles with magnets and sort them into their detectors.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f3a6e'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23e8f1ff' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23e8f1ff'/%3E%3Cpath d='M2 24 Q12 22 16 6' fill='none' stroke='%237fd8ff' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="preload" href="assets/fonts/BigShouldersStencilDisplay.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/fonts/IBMPlexMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<!-- SAMPLE GAME "Slime Smack". Keep the frame (top bar, stage, side panel, modal, tip, toasts); replace the rest. -->
 <div id="app">
   <header class="topbar">
-    <div class="brand"><img src="assets/sprites/slime.png" alt="" class="px brand-ico"><span>SLIME<br>SMACK</span></div>
+    <div class="brand" data-tip="<h4>Cloud Chamber</h4>A box of supersaturated vapour. Charged particles leave trails of droplets as they pass.">
+      <svg class="brand-ico" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="15" fill="none" stroke="currentColor" stroke-width="2"/>
+        <circle cx="20" cy="20" r="3.2" fill="currentColor"/>
+        <path d="M1 31 Q14 29 19 8" fill="none" stroke="var(--cyan)" stroke-width="2"/>
+        <path d="M1 31 Q22 33 30 21" fill="none" stroke="var(--amber)" stroke-width="1.6" stroke-dasharray="3 2"/>
+      </svg>
+      <span class="brand-txt">CLOUD <br>CHAMBER</span>
+    </div>
     <div class="chips">
-      <div class="chip gold" data-tip="Slimes smacked."><img src="assets/sprites/coin.png" class="px" alt=""><b id="score">0</b></div>
-      <div class="chip hearts" data-tip="A wrong lane or an escape costs a heart."><span id="hearts"></span></div>
-      <div class="chip"><span class="lbl">BEST</span><b id="best">0</b></div>
+      <div class="chip exp" id="chipExp" data-tip="<h4>Experiment</h4>Clear all five to finish the run.">
+        <span class="lbl">EXP</span><b id="expN">1/5</b><span class="exp-name" id="expName">—</span>
+      </div>
+      <div class="chip score" id="chipScore" data-tip="<h4>Score</h4>e&plusmn; 1, p&#8314; 2, &alpha; 3 per correct particle, +10 per second left at each clear.">
+        <span class="lbl">SCORE</span><b id="score">0</b>
+      </div>
+      <div class="chip time" id="chipTime" data-tip="<h4>Time left</h4>Fill every detector before the clock runs out.">
+        <span class="lbl">TIME</span><b id="time">0.0</b><i class="time-bar"><i id="timeBar"></i></i>
+      </div>
+      <div class="chip best" data-tip="<h4>Best</h4>Your best score on this device.">
+        <span class="lbl">BEST</span><b id="best">0</b>
+      </div>
+      <button class="btn icon" id="muteBtn" data-act="mute" data-tip="Sound on/off <kbd>M</kbd>" aria-label="Mute">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg>
+      </button>
     </div>
   </header>
+
   <main class="layout">
-    <section class="col-left">
+    <section class="col-main">
       <div class="panel stage-panel">
+        <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
         <div class="stage-wrap" id="stageWrap">
-          <canvas id="scene" width="320" height="180"></canvas>
-          <div class="banner" id="banner"></div>
+          <canvas id="gl" aria-hidden="true"></canvas>
+          <canvas id="overlay" aria-label="The chamber. Click to place a magnet, click a magnet to flip it, drag to move, right-click to remove."></canvas>
           <div class="floaters" id="floaters"></div>
+          <div class="banner" id="banner"></div>
+          <div class="brief-card" id="briefCard"></div>
+          <div class="paused-veil" id="pausedVeil"><span>PAUSED</span></div>
         </div>
       </div>
-      <div class="panel"><div class="lanes" id="lanes"></div></div>
-    </section>
-    <section class="col-right">
-      <div class="panel side">
-        <div class="panel-h"><span>HOW TO PLAY</span></div>
-        <p>A slime pops out of a hole. <em>Smack its lane</em> before it escapes.</p>
-        <p>Keys <em>1-5</em> or click. Wrong lane or an escape costs a heart. It gets faster.</p>
+      <div class="panel toolbar">
+        <div class="mags" data-tip="<h4>Magnets</h4>Your budget for this experiment. Drag a placed magnet to reuse it.">
+          <span class="lbl">MAGNETS</span><span class="tokens" id="tokens"></span>
+        </div>
+        <div class="keys">
+          <span><kbd>click</kbd> place</span><span><kbd>click</kbd> a magnet to flip</span><span><kbd>drag</kbd> move</span><span><kbd>right&#8209;click</kbd>/<kbd>hold</kbd> remove</span>
+        </div>
+        <div class="tool-btns">
+          <button class="btn" data-act="reset" data-tip="Take back every magnet <kbd>R</kbd>">RESET <kbd>R</kbd></button>
+          <button class="btn" data-act="pause" data-tip="Pause <kbd>Esc</kbd>">PAUSE <kbd>Esc</kbd></button>
+        </div>
       </div>
     </section>
+
+    <aside class="col-side">
+      <div class="panel side">
+        <div class="panel-h"><span>EXPERIMENT <em id="sideN">01</em></span><small>FIG. 1</small></div>
+        <h3 class="side-title" id="sideName">—</h3>
+        <p class="side-brief" id="sideBrief"></p>
+      </div>
+      <div class="panel side">
+        <div class="panel-h"><span>DETECTORS</span><small>FIG. 2</small></div>
+        <div class="meters" id="meters"></div>
+      </div>
+      <div class="panel side guide-panel">
+        <div class="panel-h"><span>FIELD GUIDE</span><small>in ⊙ field</small></div>
+        <div class="guide" id="guide"></div>
+        <p class="guide-note"><b>r = mv / qB.</b> Charge sign picks the turn, mass picks the radius. Overlapping magnets add; a flipped one cancels.</p>
+      </div>
+    </aside>
   </main>
 </div>
 <div class="modal" id="modal"><div class="modal-card" id="modalCard"></div></div>

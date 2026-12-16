@@ -12,10 +12,10 @@ This repo is one small game made from the studio web template (`MiBingy/web-game
 - Keep the rules pure and runnable in Node (`data.js`, `logic.js`: no DOM). Drawing lives in `scene.js`, the page in `index.html` and `main.js`. Split `main.js` (for example a `ui.js`) once it grows past ~300 lines.
 - `window.__pw` exposes the game for the browser smoke test. Keep it working.
 
-## Look (the bar is the Relic Road artifact)
-- The interface is crisp HTML and CSS at full resolution: Press Start 2P for headings and buttons, VT323 for body text, dark panels with 2px borders, inset-shadow buttons, toasts, tooltips, modals, small animations.
-- Only the play area is pixel art: a 320x180 canvas scaled by whole numbers with `image-rendering: pixelated`. Sprites are 16x16 drawn at 2x (big things 3x or 4x).
-- Colors: the `:root` variables in `style.css`, plus the canvas theme in `data.js`. Imported art packs keep their own colors.
+## Look (this game: cyanotype blueprint, not pixel art)
+- The interface is crisp HTML and CSS at full resolution in the template frame (top bar, panels, inset-shadow buttons, toasts, tooltips, modals, small animations), restyled as a blueprint / lab notebook.
+- The play area is a full-resolution WebGL2 chamber (16:9), not a 320x180 pixel canvas: GPU particle tracks plus a 2D overlay for line drawings. World units stay 320x180 (`WORLD` in `data.js`).
+- Colors: the `:root` variables in `style.css`, plus `THEME` in `data.js`.
 - Every asset not made in this repo gets a line in `CREDITS.md` with its source and license. No asset without a known license.
 
 ## Done means
