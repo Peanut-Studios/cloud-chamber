@@ -49,6 +49,11 @@
         <div class="stage-wrap" id="stageWrap">
           <canvas id="gl" aria-hidden="true"></canvas>
           <canvas id="overlay" aria-label="The chamber. Click to place a magnet, click a magnet to flip it, drag to move, right-click to remove."></canvas>
+          <div class="hint" id="hint" aria-hidden="true">
+            <i class="h-disk"></i><i class="h-ring"></i><i class="h-core">⊙</i>
+            <div class="h-tag"><b>CLICK HERE</b><span>to place a magnet in the beam</span></div>
+          </div>
+          <div class="demo-tag" aria-hidden="true"><i></i>LIVE DEMO</div>
           <div class="floaters" id="floaters"></div>
           <div class="banner" id="banner"></div>
           <div class="brief-card" id="briefCard"></div>
@@ -60,7 +65,7 @@
           <span class="lbl">MAGNETS</span><span class="tokens" id="tokens"></span>
         </div>
         <div class="keys">
-          <span><kbd>click</kbd> place</span><span><kbd>click</kbd> a magnet to flip</span><span><kbd>drag</kbd> move</span><span><kbd>right&#8209;click</kbd>/<kbd>hold</kbd> remove</span>
+          <span><kbd>click</kbd> place</span><span><kbd>click</kbd> magnet: flip</span><span><kbd>drag</kbd> move</span><span><kbd>right&#8209;click</kbd> remove</span>
         </div>
         <div class="tool-btns">
           <button class="btn" data-act="reset" data-tip="Take back every magnet <kbd>R</kbd>">RESET <kbd>R</kbd></button>

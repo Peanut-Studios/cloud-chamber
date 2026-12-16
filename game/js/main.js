@@ -5,21 +5,23 @@ import { Game } from './logic.js';
 import { Scene } from './scene.js';
 import { audio } from './audio.js';
 import * as ui from './ui.js';
+import * as fx from './stagefx.js';
+import { Attract } from './attract.js';
 
 const { $ } = ui;
 const STEP = RULES.dt;
-const BRIEF_SECS = 2.2;
+const BRIEF_SECS = [2.6, 1.9]; // the first experiment's card stays a little longer
 const BEST_KEY = 'cloud-chamber.best';
 const params = new URLSearchParams(location.search);
 
-const state = { phase: 'title', game: null, paused: false, brief: 0, run: null }; // phase: title | play | over
+const state = { phase: 'title', game: null, paused: false, brief: 0, run: null, placedOnce: false }; // phase: title | play | over
 const bestScore = () => Number(localStorage.getItem(BEST_KEY) || 0);
 
 const overlay = $('overlay');
 const scene = new Scene($('gl'), overlay);
 
 // ---------- events from the rules ----------
-let agg = []; let aggT = 0;
+let agg = [];
 function dispatch(events) {
   if (!events.length) return;
   const g = state.game;
@@ -31,25 +33,32 @@ function dispatch(events) {
   audio.handle(events, g);
   for (const e of events) {
     switch (e.type) {
-      case 'level':
+      case 'level': {
         ui.buildLevel(g);
-        state.brief = BRIEF_SECS;
-        ui.showBrief(g, BRIEF_SECS);
+        fx.clearFloaters(); fx.hideBanner(); agg = [];
+        const secs = BRIEF_SECS[e.level ? 1 : 0];
+        state.brief = secs;
+        ui.showBrief(g, secs);
         audio.ui('open');
         break;
+      }
+      case 'place': state.placedOnce = true; break;
       case 'hit': {
         if (g.phase !== 'run') break;
         ui.meterHit(e.det, e.good);
-        const a = agg[e.det] || (agg[e.det] = { pts: 0, bad: 0, x: 0, y: 0 });
+        const a = agg[e.det] || (agg[e.det] = { pts: 0, bad: 0, x: e.x, y: e.y });
         if (e.good) { a.pts += SPECIES[e.s].points || 1; state.run.good++; } else { a.bad++; state.run.wrong++; }
-        a.x = e.x; a.y = e.y;
+        if (!e.good && g.levelIndex === 0 && !state.flipTip && state.run.wrong > 12) {
+          state.flipTip = true;
+          ui.toast('Wrong way round? <b>Click the magnet</b> to flip it ⊙/⊗');
+        }
         break;
       }
       case 'pair': state.run.pairs++; break;
       case 'clear':
         state.run.cleared++;
-        ui.banner('CLEARED', 'win', `+${e.bonus} time bonus`);
-        ui.toast(`Experiment ${e.level + 1} cleared · <b>+${e.bonus}</b>`, 'good');
+        fx.retireFloaters();
+        fx.clearedBanner(e.bonus, Math.round(e.bonus / RULES.bonusPerSecond));
         ui.bump('chipScore');
         break;
       case 'over': endRun(false); break;
@@ -59,20 +68,12 @@ function dispatch(events) {
   }
 }
 
-function flushFloaters(dt) {
-  aggT -= dt;
-  if (aggT > 0) return;
-  aggT = 0.28;
-  agg.forEach((a, i) => {
-    if (!a) return;
-    const c = scene.toCss(a.x, a.y);
-    const box = $('stageWrap');
-    const x = Math.max(18, Math.min(box.clientWidth - 18, c.x));
-    const y = Math.max(16, Math.min(box.clientHeight - 16, c.y));
-    if (a.pts) ui.floater(x, y, `+${a.pts}`, 'good');
-    if (a.bad) ui.floater(x, y + (a.pts ? 16 : 0), `−${a.bad}`, 'bad');
-    agg[i] = null;
-  });
+// Hits are summed per detector each frame; stagefx merges them into one rising number.
+function flushFloaters() {
+  if (state.phase !== 'play') { agg = []; return; }
+  const dets = state.game.level.detectors;
+  agg.forEach((a, i) => { if (a && dets[i]) fx.detFloat(scene, i, dets[i], a.x, a.y, a.pts, a.bad); });
+  agg = [];
 }
 
 // Verbs push their events into game.events between steps: hand on only the new ones.
@@ -97,6 +98,8 @@ function start() {
   document.body.classList.remove('paused');
   document.body.dataset.phase = 'play';
   agg = [];
+  state.placedOnce = false; state.flipTip = false;
+  attract = null;
   ui.closeModal();
   scene.setHover(null); scene.setDrag(null);
   dispatch(state.game.events.splice(0)); // the opening 'level' event
@@ -111,13 +114,13 @@ function endRun(won) {
   const prev = bestScore();
   const newBest = g.score > prev;
   if (newBest) localStorage.setItem(BEST_KEY, String(g.score));
-  ui.banner(won ? 'RUN COMPLETE' : 'TIME', won ? 'win' : 'lose');
+  fx.banner(won ? 'RUN COMPLETE' : 'OUT OF TIME', won ? 'win' : 'lose');
   setTimeout(() => {
     if (state.phase !== 'over' || state.game !== g) return;
     ui.modal(ui.endHtml({ won, score: g.score, best: bestScore(), newBest, cleared: state.run.cleared, run: state.run, levelName: g.level.name }), won ? 'won' : 'lost');
     audio.ui('open');
     if (newBest) ui.toast(`New best: <b>${g.score}</b>`, 'gold');
-  }, 900);
+  }, won ? 3200 : 900);
 }
 
 function setPaused(on) {
@@ -138,12 +141,12 @@ function resetMagnets() {
 function dismissBrief() { state.brief = 0; ui.hideBrief(); }
 const canAct = () => state.phase === 'play' && !state.paused && state.game.phase === 'run';
 
-// ---------- attract mode behind the title: a live demo beam ----------
-function demoGame() {
-  const g = new Game(7, 0);
-  g.place(118, 92, 1);
-  g.events.length = 0;
-  return g;
+// ---------- attract mode behind the title: the bot plays a live demo ----------
+let attract = null;
+function startAttract() {
+  attract = new Attract();
+  state.game = attract.game;
+  ui.buildLevel(state.game);
 }
 
 // ---------- pointer input on the overlay ----------
@@ -257,7 +260,7 @@ function frame(now) {
   let running = false;
   if (state.phase === 'title') {
     running = true;
-    if (g.phase !== 'run' || g.timeLeft < 4) { state.game = demoGame(); ui.buildLevel(state.game); }
+    if (!attract || attract.stale) startAttract();
   } else if (state.phase === 'play' && !state.paused) {
     if (state.brief > 0) { state.brief -= dt; if (state.brief <= 0) dismissBrief(); } else running = true;
   } else if (state.phase === 'over') running = true; // let the last tracks fly out
@@ -267,12 +270,17 @@ function frame(now) {
     while (acc >= STEP && n++ < 8) {
       acc -= STEP;
       if (state.phase === 'over' && state.game.over) break;
+      if (state.phase === 'title' && attract) attract.step(STEP, act);
       state.game.step(STEP);
       dispatch(state.game.events);
     }
     if (acc > STEP) acc = 0;
   } else acc = 0;
-  flushFloaters(dt);
+  flushFloaters();
+  fx.updateFloaters();
+  const gg = state.game;
+  fx.hint(scene, state.phase === 'play' && !state.paused && state.brief <= 0 && !state.placedOnce
+    && gg.levelIndex === 0 && gg.phase === 'run' && gg.magnets.length === 0);
   audio.update(state.phase === 'play' && !state.paused ? dt : 0, state.game);
   scene.update(state.paused ? 0 : dt, state.game);
   scene.draw(state.game);
@@ -282,8 +290,7 @@ function frame(now) {
 
 // ---------- boot ----------
 ui.initTips();
-state.game = demoGame();
-ui.buildLevel(state.game);
+startAttract();
 document.body.classList.toggle('muted', audio.muted);
 await document.fonts.ready;
 ui.fit(scene);
