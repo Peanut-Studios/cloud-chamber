@@ -21,7 +21,7 @@
         <path d="M1 31 Q14 29 19 8" fill="none" stroke="var(--cyan)" stroke-width="2"/>
         <path d="M1 31 Q22 33 30 21" fill="none" stroke="var(--amber)" stroke-width="1.6" stroke-dasharray="3 2"/>
       </svg>
-      <span class="brand-txt">CLOUD<br>CHAMBER</span>
+      <span class="brand-txt">CLOUD <br>CHAMBER</span>
     </div>
     <div class="chips">
       <div class="chip exp" id="chipExp" data-tip="<h4>Experiment</h4>Clear all five to finish the run.">
@@ -60,7 +60,7 @@
           <span class="lbl">MAGNETS</span><span class="tokens" id="tokens"></span>
         </div>
         <div class="keys">
-          <span><kbd>click</kbd> place</span><span><kbd>click</kbd> magnet flip</span><span><kbd>drag</kbd> move</span><span><kbd>right&#8209;click</kbd>/<kbd>hold</kbd> remove</span>
+          <span><kbd>click</kbd> place</span><span><kbd>click</kbd> a magnet to flip</span><span><kbd>drag</kbd> move</span><span><kbd>right&#8209;click</kbd>/<kbd>hold</kbd> remove</span>
         </div>
         <div class="tool-btns">
           <button class="btn" data-act="reset" data-tip="Take back every magnet <kbd>R</kbd>">RESET <kbd>R</kbd></button>
@@ -82,6 +82,7 @@
       <div class="panel side guide-panel">
         <div class="panel-h"><span>FIELD GUIDE</span><small>in ⊙ field</small></div>
         <div class="guide" id="guide"></div>
+        <p class="guide-note"><b>r = mv / qB.</b> Charge sign picks the turn, mass picks the radius. Overlapping magnets add; a flipped one cancels.</p>
       </div>
     </aside>
   </main>

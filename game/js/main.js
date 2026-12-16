@@ -10,7 +10,6 @@ const { $ } = ui;
 const STEP = RULES.dt;
 const BRIEF_SECS = 2.2;
 const BEST_KEY = 'cloud-chamber.best';
-const MUTE_KEY = 'cloud-chamber.muted';
 const params = new URLSearchParams(location.search);
 
 const state = { phase: 'title', game: null, paused: false, brief: 0, run: null }; // phase: title | play | over
@@ -136,7 +135,7 @@ function resetMagnets() {
   ui.toast('Magnets returned to the tray');
 }
 
-function dismissBrief() { if (state.brief > 0) { state.brief = 0; ui.hideBrief(); } }
+function dismissBrief() { state.brief = 0; ui.hideBrief(); }
 const canAct = () => state.phase === 'play' && !state.paused && state.game.phase === 'run';
 
 // ---------- attract mode behind the title: a live demo beam ----------
@@ -159,7 +158,7 @@ const HIT_R = 12;
 overlay.addEventListener('contextmenu', (ev) => ev.preventDefault());
 overlay.addEventListener('pointerdown', (ev) => {
   audio.init();
-  dismissBrief();
+  if (state.brief > 0) { dismissBrief(); return; } // the click that dismisses the brief does nothing else
   if (!canAct()) return;
   ev.preventDefault();
   const p = worldAt(ev);
@@ -213,10 +212,9 @@ overlay.addEventListener('pointercancel', (ev) => endDrag(ev, true));
 overlay.addEventListener('pointerleave', () => { if (!drag) scene.setHover(null); });
 
 // ---------- buttons and keys ----------
-function setMuted(on) {
+function setMuted(on) { // audio.js keeps the setting in localStorage
   audio.setMuted(on);
-  localStorage.setItem(MUTE_KEY, on ? '1' : '0');
-  document.body.classList.toggle('muted', on);
+  document.body.classList.toggle('muted', audio.muted);
 }
 document.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-act]');
@@ -286,7 +284,7 @@ function frame(now) {
 ui.initTips();
 state.game = demoGame();
 ui.buildLevel(state.game);
-if (localStorage.getItem(MUTE_KEY) === '1') setMuted(true);
+document.body.classList.toggle('muted', audio.muted);
 await document.fonts.ready;
 ui.fit(scene);
 window.addEventListener('resize', () => ui.fit(scene));

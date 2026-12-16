@@ -7,11 +7,11 @@ const pad2 = (n) => String(n).padStart(2, '0');
 
 // How each species looks in the chamber (field guide).
 const LOOK = {
-  em: 'thin, tight spiral',
-  ep: 'thin, tight spiral',
-  p: 'medium, wide arc',
-  a: 'thick, short, stiff',
-  g: 'no track at all',
+  em: 'tight spiral',
+  ep: 'tight spiral',
+  p: 'wide arc',
+  a: 'thick, stiff',
+  g: 'no track',
 };
 const CHARGE = (q) => (q > 0 ? `+${q}` : q < 0 ? `−${-q}` : '0');
 
@@ -22,25 +22,30 @@ export function speciesIn(level) {
   return ['em', 'ep', 'p', 'a', 'g'].filter((s) => set.has(s));
 }
 
-// A small drawing of the species' track in a ⊙ field (positives curl clockwise on screen).
-export function trackSvg(s, w = 64, h = 30) {
+// A small drawing of the species' track in a ⊙ field: positives curl clockwise (down),
+// negatives the other way; curl radius grows with m/|q|; light ones spiral in as they slow.
+export function trackSvg(s, w = 84, h = 30) {
   const sp = SPECIES[s];
   const col = THEME.tracks[s];
   if (!sp.q) {
-    return `<svg viewBox="0 0 ${w} ${h}" class="trk"><path d="M3 ${h / 2} H${w - 3}" stroke="${col}" stroke-width="1.2" stroke-dasharray="2 3" fill="none" opacity=".7"/><circle cx="${w - 8}" cy="${h / 2}" r="1.6" fill="${col}"/></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" class="trk"><path d="M3 ${h / 2} H${w - 6}" stroke="${col}" stroke-width="1.2" stroke-dasharray="1.5 3.5" fill="none" opacity=".75"/><path d="M${w - 9} ${h / 2 - 3}l4 3-4 3" stroke="${col}" stroke-width="1.2" fill="none"/></svg>`;
   }
-  const k = 0.085 * Math.abs(sp.q) / sp.m * Math.sign(sp.q);
-  let x = 3; let y = sp.q > 0 ? 4 : h - 4; let a = 0; let v = 1;
+  const dir = Math.sign(sp.q);
+  let r = 7 * sp.m / Math.abs(sp.q);
+  let x = 2; let y = h / 2 - dir * Math.min(r, 10); let a = 0; let inField = false;
   const pts = [[x, y]];
-  for (let i = 0; i < 220; i++) {
-    a += k / v * 1; x += Math.cos(a) * v; y += Math.sin(a) * v;
-    if (sp.drag > 0.08) v *= 0.993;
-    if (x < 0 || x > w || y < 0 || y > h || v < 0.18) break;
+  for (let i = 0; i < 600; i++) {
+    inField = inField || x > 22;
+    if (inField) a += dir * 0.6 / r;
+    x += Math.cos(a) * 0.6; y += Math.sin(a) * 0.6;
+    if (sp.drag > 0.08 && inField) r *= 0.995;
+    if (Math.abs(a) > 3.6 * Math.PI) break;
+    if (x < 0 || x > w - 1 || y < 0 || y > h || r < 1.6) break;
     pts.push([x, y]);
   }
   const d = pts.map(([px, py], i) => `${i ? 'L' : 'M'}${px.toFixed(1)} ${py.toFixed(1)}`).join('');
-  const sw = s === 'a' ? 3.2 : s === 'p' ? 1.8 : 1.2;
-  return `<svg viewBox="0 0 ${w} ${h}" class="trk"><path d="${d}" stroke="${col}" stroke-width="${sw}" fill="none" stroke-linecap="round"/></svg>`;
+  const sw = s === 'a' ? 3.4 : s === 'p' ? 1.9 : 1;
+  return `<svg viewBox="0 0 ${w} ${h}" class="trk"><path d="${d}" stroke="${col}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 function where(d) {
@@ -70,8 +75,8 @@ export function buildLevel(game) {
     </div>`).join('');
   $('guide').innerHTML = speciesIn(lv).map((s) => {
     const sp = SPECIES[s];
-    return `<div class="g-row" data-tip="<h4>${sp.name} ${sp.sym}</h4>${sp.tip}<br><em>${sp.points ? `${sp.points} pt each` : 'scores nothing itself'}</em>">
-      ${sym(s)}<div class="g-txt"><b>${sp.name}</b><span>charge ${CHARGE(sp.q)} · mass ${sp.m || '0'}</span><span>${LOOK[s]}</span></div>${trackSvg(s)}
+    return `<div class="g-row" data-tip="<h4>${sp.name} ${sp.sym}</h4>${sp.tip}<br>Track: ${LOOK[s]}.<br><em>${sp.points ? `${sp.points} pt each` : 'scores nothing itself'}</em>">
+      ${sym(s)}<div class="g-txt"><b>${sp.name}</b><span>charge ${CHARGE(sp.q)} · mass ${sp.m || '0'}</span></div>${trackSvg(s)}
     </div>`;
   }).join('');
   lastFill = [];
@@ -176,6 +181,7 @@ export function modal(html, kind = '') {
   $('modalCard').className = `modal-card${kind ? ` m-${kind}` : ''}`;
   $('modalCard').innerHTML = html;
   $('modal').classList.add('on');
+  $('tip').classList.remove('on');
 }
 export function closeModal() { $('modal').classList.remove('on'); }
 export const modalOpen = () => $('modal').classList.contains('on');

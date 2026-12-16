@@ -3,8 +3,8 @@
 // parts on the overlay (detector meters, magnets, ghost, ripples, floating numbers).
 import { RULES, SPECIES, THEME, LEVELS, WORLD } from '../data.js';
 
-export const MONO = "'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace";
-export const STENCIL = "'Big Shoulders Stencil Display', 'IBM Plex Mono', ui-monospace, monospace";
+export const MONO = "'Plex Mono', 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace";
+export const STENCIL = "'Big Shoulders Stencil', 'Big Shoulders Stencil Display', 'Plex Mono', 'IBM Plex Mono', ui-monospace, monospace";
 const INK = THEME.ink;
 const TAU = Math.PI * 2;
 
@@ -125,7 +125,13 @@ export function drawPaperLayer(c, v, levelIndex) {
   for (let x = 40; x < W - 20; x += 30) c.fillText(String(x), x + 0.8, 4.2);
   c.textBaseline = 'bottom';
   for (let y = 30; y < H; y += 30) c.fillText(String(y), 4.4, y - 0.6);
-  // title block
+  c.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// Title block (bottom right). Lives on the crisp overlay with the level's hardware.
+function drawTitleBlock(c, v, levelIndex) {
+  worldT(c, v);
+  c.textAlign = 'left';
   const lv = LEVELS[levelIndex] || LEVELS[0];
   const bx = 259; const by = 160; const bw = 54; const bh = 16;
   c.fillStyle = rgba(THEME.paperDeep, 0.35);
@@ -153,7 +159,6 @@ export function drawPaperLayer(c, v, levelIndex) {
   c.fillStyle = INK_A(0.45);
   c.fillText(`B ${RULES.field.toFixed(1)} · R ${RULES.magnetR}`, bx + 1.4, by + 13.6);
   c.fillText(`T ${lv.time}s · ×${lv.magnets}`, bx + 28.2, by + 13.6);
-  c.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 // ---------------- level layer: emitters, detector housings, lead ----------------
@@ -231,7 +236,7 @@ export function drawLevelLayer(c, v, level) {
     for (const [ex, ey] of ends) { c.moveTo(ex, ey); c.lineTo(ex + nx * 3.2, ey + ny * 3.2); }
     c.stroke();
     // need-ticks along the inner edge: one per 10 counts
-    const steps = Math.max(1, Math.round(d.need / 10));
+    const steps = Math.min(16, Math.max(1, Math.round(d.need / 10)));
     c.beginPath();
     for (let k = 1; k < steps; k++) {
       const f = k / steps;
@@ -298,6 +303,7 @@ export function drawLevelLayer(c, v, level) {
     c.textAlign = 'left';
     c.fillText(`SRC ${String.fromCharCode(65 + i)} · ${e.rate}/s`, e.x + 1.5, e.y + Math.sin(e.angle) * 4 + 7.5);
   });
+  drawTitleBlock(c, v, Math.max(0, LEVELS.indexOf(level)));
   c.setTransform(1, 0, 0, 1, 0, 0);
 }
 

@@ -36,6 +36,7 @@ export class GLRenderer {
       down: program(gl, S.FULL_VS, S.DOWN_FS),
       blur: program(gl, S.FULL_VS, S.BLUR_FS),
       comp: program(gl, S.FULL_VS, S.COMP_FS),
+      field: program(gl, S.FIELD_VS, S.FIELD_FS),
     };
     this.emptyVao = gl.createVertexArray();
 
@@ -61,7 +62,6 @@ export class GLRenderer {
     gl.bindVertexArray(null);
 
     this.gridTex = texture(gl, 1, 1);
-    this.magData = new Float32Array(MAX_MAGS * 4);
     this.targets = null;
   }
 
@@ -134,48 +134,53 @@ export class GLRenderer {
     return P;
   }
 
-  // f: { time, decay, segs, nSegs, bursts, nBursts, magnets:[{x,y,sign,pulse}], R, sweep, gridBoost, mist }
+  // f: { time, dt, frozen, decay, segs, nSegs, bursts, nBursts, magnets:[{x,y,sign,pulse}], R, sweep, gridBoost, mist }
   frame(f) {
     if (this.lost || !this.targets) return;
     const gl = this.gl; const T = this.targets; const P = this.P;
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
 
-    // 1. fade the trail buffer
+    // 1. fade the trail buffer (frozen: paused, the trails hold still)
     bindTarget(gl, T.trail);
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA);
-    gl.blendColor(0, 0, 0, f.decay);
-    let C = this.fullscreen(P.clear);
-    gl.uniform4f(C.u.uColor, 0, 0, 0, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (!this.floatOk) {
-      gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      gl.uniform4f(C.u.uColor, 1.2 / 255, 1.2 / 255, 1.2 / 255, 1.2 / 255);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    let C;
+    if (!f.frozen) {
+      gl.enable(gl.BLEND);
       gl.blendEquation(gl.FUNC_ADD);
-    }
+      gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA);
+      gl.blendColor(0, 0, 0, f.decay);
+      C = this.fullscreen(P.clear);
+      gl.uniform4f(C.u.uColor, 0, 0, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!this.floatOk) {
+        gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.uniform4f(C.u.uColor, 1.2 / 255, 1.2 / 255, 1.2 / 255, 1.2 / 255);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.blendEquation(gl.FUNC_ADD);
+      }
 
-    // 2. new track segments and spark streaks, additive
-    gl.blendFunc(gl.ONE, gl.ONE);
-    if (f.nSegs > 0) {
-      gl.useProgram(P.seg.p);
-      this.viewUniforms(P.seg);
-      gl.bindVertexArray(this.segVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.segBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.segs, 0, f.nSegs * SEG_FLOATS);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, f.nSegs);
-    }
-    if (f.nBursts > 0) {
-      gl.bindVertexArray(this.burstVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.burstBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.bursts, 0, f.nBursts * BURST_FLOATS);
-      gl.useProgram(P.spark.p);
-      this.viewUniforms(P.spark);
-      gl.uniform1f(P.spark.u.uT, f.time);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * SPARKS, f.nBursts);
+      // 2. new track segments and spark streaks, additive
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      if (f.nSegs > 0) {
+        gl.useProgram(P.seg.p);
+        this.viewUniforms(P.seg);
+        gl.bindVertexArray(this.segVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.segBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.segs, 0, f.nSegs * SEG_FLOATS);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, f.nSegs);
+      }
+      if (f.nBursts > 0) {
+        gl.bindVertexArray(this.burstVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.burstBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.bursts, 0, f.nBursts * BURST_FLOATS);
+        gl.useProgram(P.spark.p);
+        this.viewUniforms(P.spark);
+        gl.uniform1f(P.spark.u.uT, f.time);
+        gl.uniform1f(P.spark.u.uDt, f.dt);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * SPARKS, f.nBursts);
+      }
     }
     gl.disable(gl.BLEND);
 
@@ -212,25 +217,29 @@ export class GLRenderer {
     const texs = [T.paper.tex, this.gridTex, T.trail.tex, T.qa.tex, T.ea.tex];
     const names = ['uPaper', 'uGrid', 'uTrail', 'uGlowA', 'uGlowB'];
     texs.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(C.u[names[i]], i); });
-    const mags = f.magnets; const n = Math.min(MAX_MAGS, mags.length);
-    for (let i = 0; i < n; i++) {
-      const m = mags[i];
-      this.magData[i * 4] = m.x; this.magData[i * 4 + 1] = m.y; this.magData[i * 4 + 2] = m.sign; this.magData[i * 4 + 3] = m.pulse;
-    }
-    gl.uniform4fv(C.u.uMag, this.magData);
-    gl.uniform1i(C.u.uMagN, n);
-    gl.uniform1f(C.u.uR, f.R);
     gl.uniform1f(C.u.uTime, f.time);
-    gl.uniform3fv(C.u.uWarm, this.colors.warm);
-    gl.uniform3fv(C.u.uCool, this.colors.cool);
     gl.uniform1f(C.u.uSweep, f.sweep);
     gl.uniform1f(C.u.uGridBoost, f.gridBoost);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
 
-    // 5. mist and flashes on top, additive
+    // 5. field disks, mist and flashes on top, additive
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
+    if (f.magnets.length) {
+      C = P.field;
+      gl.useProgram(C.p);
+      this.viewUniforms(C);
+      gl.uniform1f(C.u.uR, f.R);
+      gl.uniform1f(C.u.uTime, f.time);
+      gl.uniform3fv(C.u.uWarm, this.colors.warm);
+      gl.uniform3fv(C.u.uCool, this.colors.cool);
+      gl.bindVertexArray(this.emptyVao);
+      for (const m of f.magnets.slice(0, MAX_MAGS)) {
+        gl.uniform4f(C.u.uM, m.x, m.y, m.sign, m.pulse);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+    }
     if (f.mist > 0) {
       C = P.mist;
       gl.useProgram(C.p);

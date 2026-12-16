@@ -14,7 +14,7 @@ const ANGLES = [-0.86, -0.57, -0.29, 0, 0.29, 0.57, 0.86]; // test launch angles
 const SPEEDS = [0.97, 1.03, 0.99, 1.0, 1.01, 0.96, 1.04];  // and a little speed scatter, like the real emitters
 const GAMMA_BINS = 4;                        // conversion times per gamma, by quantile of the decay law
 const MIN_GAP = 16;                          // keep magnets apart so a click never lands on another one
-const FLIGHTS = 14000;                        // test flights per search: counted, not timed, so the bot is deterministic
+const FLIGHTS = 9000;                         // test flights per search: counted, not timed, so the bot is deterministic
 
 // ---------- pure planning (exported for the playtest) ----------
 
@@ -126,7 +126,7 @@ const randSlot = (rng) => ({ on: true, x: 16 + rng.next() * (WORLD.w - 32), y: 1
 // somewhere new). Counts evaluations, not milliseconds, so it is deterministic per rng.
 export function plan(level, budget, rng, start = null, flights = FLIGHTS) {
   const probes = makeProbes(level);
-  const evals = Math.max(120, Math.min(900, Math.round(flights / probes.charged.length)));
+  const evals = Math.max(120, Math.min(150 + 130 * budget, Math.round(flights / probes.charged.length)));
   let used = 0;
   const score = (slots) => { used++; return spaced(slots) ? scoreLayout(level, probes, active(slots)) : -1e9; };
   const pool = [];
@@ -200,6 +200,7 @@ export class Bot {
     this.refined = false;
     this.watch = null;     // fill progress sample for the mid-level check
     this.thinkMs = 0;      // time spent searching (for the playtest's report)
+    this.plans = 0;        // searches run
   }
 
   // Returns {type:'place',x,y} | {type:'flip',id} | {type:'remove',id} | null. dt = time since the last call.
@@ -213,7 +214,7 @@ export class Bot {
     if (!this.planned) {
       this.planned = true;
       this.queue = this.think(game, null);
-      this.wait = 0.35 + this.rng.next() * 0.3; // reads the brief, then moves
+      this.wait = 0.8 + 0.5 * game.level.magnets + this.rng.next() * 0.8; // sizes up the chamber, then moves
     }
     this.wait -= dt;
     if (this.wait > 0) return null;
@@ -227,6 +228,7 @@ export class Bot {
     const budget = game.level.magnets;
     const res = plan(game.level, budget, this.rng, start);
     this.thinkMs += now() - t0;
+    this.plans++;
     this.planValue = res.value;
     const q = [];
     for (const m of res.slots) {

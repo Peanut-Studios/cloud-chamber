@@ -122,7 +122,7 @@ export const SPARK_VS = `${HEAD}${COMMON}
 layout(location = 0) in vec4 aB0;
 layout(location = 1) in vec4 aB1;
 layout(location = 2) in vec4 aB2;
-uniform float uT;
+uniform float uT; uniform float uDt;
 ${SEG_EXPAND}
 vec2 sparkPos(vec2 o, float th, float spd, float rad, float curl, float t) {
   float s = spd * (1.0 - exp(-3.2 * t)) / 3.2;
@@ -143,7 +143,7 @@ void main() {
   if (aB0.w > 2.5 && aB0.w < 3.5) rad *= 6.0;
   vec2 o = aB0.xy;
   vec2 p1 = sparkPos(o, th, spd, rad, curl, age);
-  vec2 p0 = sparkPos(o, th, spd, rad, curl, max(age - 0.022, 0.0));
+  vec2 p0 = sparkPos(o, th, spd, rad, curl, max(age - uDt * 1.3, 0.0));
   float k = 1.0 - age / life;
   emitSeg(p0, p1, 0.32, aB2.rgb, k * k * 1.1, 0.0, c);
 }`;
@@ -159,9 +159,9 @@ void main() {
   int c = gl_VertexID;
   float age = uT - aB0.z;
   float kind = aB0.w;
-  float life = kind > 1.5 && kind < 2.5 ? 0.55 : 0.32;
+  float life = kind > 1.5 && kind < 2.5 ? 0.4 : 0.32;
   if (age < 0.0 || age > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  float rW = kind > 1.5 && kind < 2.5 ? 11.0 : (kind > 2.5 ? 5.0 : 8.0);
+  float rW = kind > 1.5 && kind < 2.5 ? 6.0 : (kind > 2.5 ? 4.0 : 7.0);
   rW *= 0.7 + 0.6 * sqrt(age / life);
   float u = (c == 1 || c == 4 || c == 5) ? 1.0 : -1.0;
   float v = (c == 2 || c == 3 || c == 5) ? 1.0 : -1.0;
@@ -181,10 +181,10 @@ void main() {
   if (vKind > 1.5 && vKind < 2.5) {
     // pair production: a four-point glint
     float star = exp(-abs(vQ.x) * 40.0) * exp(-abs(vQ.y) * 3.0) + exp(-abs(vQ.y) * 40.0) * exp(-abs(vQ.x) * 3.0);
-    g += star * 0.9;
+    g += star * 0.7;
   }
   g *= 1.0 - smoothstep(0.8, 1.0, d);
-  o = vec4(vCol * g * vI, 0.0);
+  o = vec4(vCol * g * vI * (vKind > 1.5 && vKind < 2.5 ? 0.45 : 0.8), 0.0);
 }`;
 
 // ---------- ambient mist: stateless droplets ----------
@@ -202,8 +202,8 @@ void main() {
   float fr = 0.4 + 2.6 * rnd(s);
   float fl = 0.5 + 0.5 * sin(uT * fr + ph * 3.0);
   float big = rnd(s);
-  vA = pow(fl, 5.0) * (0.10 + 0.32 * rnd(s)) * (big > 0.985 ? 1.8 : 1.0);
-  vSz = (0.7 + 1.5 * rnd(s) * rnd(s) + (big > 0.985 ? 1.6 : 0.0)) * uPx;
+  vA = pow(fl, 6.0) * (0.05 + 0.2 * rnd(s)) * (big > 0.99 ? 1.6 : 1.0);
+  vSz = (0.6 + 1.2 * rnd(s) * rnd(s) + (big > 0.99 ? 1.2 : 0.0)) * uPx;
   gl_PointSize = vSz + 1.0;
   gl_Position = vec4(toClip(pos * uK + uOff), 0.0, 1.0);
 }`;
@@ -242,8 +242,7 @@ void main() {
 // ---------- composite ----------
 export const COMP_FS = `${HEAD}${COMMON}
 uniform sampler2D uPaper; uniform sampler2D uGrid; uniform sampler2D uTrail; uniform sampler2D uGlowA; uniform sampler2D uGlowB;
-uniform float uTime; uniform float uR; uniform vec4 uMag[16]; uniform int uMagN;
-uniform vec3 uWarm; uniform vec3 uCool; uniform float uSweep; uniform float uGridBoost;
+uniform float uTime; uniform float uSweep; uniform float uGridBoost;
 in vec2 vUv; out vec4 o;
 
 float droplets(vec2 w, float cell) {
@@ -259,31 +258,6 @@ void main() {
   vec2 w = (fc - uOff) / uK;
   vec3 col = texture(uPaper, vUv).rgb;
 
-  // field disks: soft shading, a slow swirl showing the way positives curl, a ripple on change
-  float aa = 1.2 / uK;
-  vec3 field = vec3(0.0);
-  for (int i = 0; i < 16; i++) {
-    if (i >= uMagN) break;
-    vec4 m = uMag[i];
-    vec2 dv = w - m.xy; float d = length(dv);
-    float sgn = m.z > 0.0 ? 1.0 : -1.0;
-    vec3 tint = sgn > 0.0 ? uWarm : uCool;
-    float inside = 1.0 - smoothstep(uR - aa, uR + aa, d);
-    if (inside > 0.0) {
-      float rim = smoothstep(uR * 0.45, uR, d);
-      float ang = atan(dv.y, dv.x);
-      float sw = 0.5 + 0.5 * sin(ang * 9.0 - sgn * uTime * 1.1 + d * 0.12 * sgn);
-      sw = smoothstep(0.55, 1.0, sw) * smoothstep(uR * 0.3, uR * 0.55, d) * (1.0 - smoothstep(uR * 0.85, uR * 0.97, d));
-      field += tint * inside * (0.035 + 0.075 * rim * rim + 0.035 * sw);
-      field += tint * inside * (1.0 - smoothstep(0.0, uR * 0.25, d)) * 0.03;
-    }
-    if (m.w < 1.4) {
-      float rr = uR * (0.15 + m.w * 1.1);
-      float ring = exp(-pow((d - rr) * uK / (3.0 + 6.0 * m.w), 2.0)) * pow(1.0 - m.w / 1.4, 1.5);
-      field += tint * ring * 0.35;
-    }
-  }
-  col += field;
 
   // the drafting grid (2D layer, premultiplied)
   vec4 g = texture(uGrid, vUv);
@@ -296,9 +270,16 @@ void main() {
   col = col * (1.0 - g.a) + g.rgb * (uGridBoost + sweepBand * 1.6);
 
   // condensation trails: beaded droplets, plus glow
-  vec3 T = texture(uTrail, vUv).rgb;
+  vec4 TA = texture(uTrail, vUv);
+  vec3 T = TA.rgb;
   float lum = max(T.r, max(T.g, T.b));
   if (lum > 0.002) {
+    // soft exposure: dense beams saturate gently instead of clipping, and keep their tint
+    float ex = (1.0 - exp(-lum * 1.6)) / (lum * 1.6) * 1.25;
+    T *= ex;
+    // condensation is opaque-ish: it hides the blue paper a little so warm tints stay warm
+    float cov = 1.0 - exp(-TA.a * ex * 1.8);
+    col *= 1.0 - cov * 0.55;
     float cell = max(0.5, 2.6 / uK);
     float dr = droplets(w, cell) * 0.75 + droplets(w + 31.7, cell * 1.7) * 0.5;
     float grain = 0.5 + 1.15 * dr;
@@ -306,8 +287,10 @@ void main() {
     grain = mix(grain, 0.15 + 1.9 * dr, 1.0 - smoothstep(0.08, 0.6, lum));
     col += T * grain;
   }
-  vec3 G = texture(uGlowA, vUv).rgb * 0.55 + texture(uGlowB, vUv).rgb * 0.75;
-  col += G * vec3(0.85, 0.92, 1.0);
+  vec3 G = texture(uGlowA, vUv).rgb * 0.32 + texture(uGlowB, vUv).rgb * 0.42;
+  float gl = max(G.r, max(G.g, G.b));
+  G *= (1.0 - exp(-gl * 1.4)) / max(gl * 1.4, 1e-4);
+  col += G * vec3(0.8, 0.9, 1.0);
 
   col += vec3(0.55, 0.75, 1.0) * sweepBand * 0.10;
 
@@ -318,4 +301,48 @@ void main() {
   col = col / (1.0 + max(col - 0.85, 0.0) * 0.6);
   col += (hash12(fc + fract(uTime) * 91.0) - 0.5) / 255.0;
   o = vec4(col, 1.0);
+}`;
+
+
+// ---------- magnet field disks: one quad per magnet, added on top of the composite ----------
+export const FIELD_VS = `${HEAD}${COMMON}
+uniform vec4 uM;      // x y sign pulse
+uniform float uR;
+out vec2 vW;
+void main() {
+  int c = gl_VertexID;
+  float u = (c == 1 || c == 4 || c == 5) ? 1.0 : -1.0;
+  float v = (c == 2 || c == 3 || c == 5) ? 1.0 : -1.0;
+  vec2 w = uM.xy + vec2(u, v) * uR * 1.75;
+  vW = w;
+  gl_Position = vec4(toClip(w * uK + uOff), 0.0, 1.0);
+}`;
+
+export const FIELD_FS = `${HEAD}${COMMON}
+uniform vec4 uM; uniform float uR; uniform float uTime; uniform vec3 uWarm; uniform vec3 uCool;
+in vec2 vW; out vec4 o;
+void main() {
+  vec2 dv = vW - uM.xy; float d = length(dv);
+  float sgn = uM.z > 0.0 ? 1.0 : -1.0;
+  vec3 tint = sgn > 0.0 ? uWarm : uCool;
+  float aa = 1.2 / uK;
+  vec3 field = vec3(0.0);
+  float inside = 1.0 - smoothstep(uR - aa, uR + aa, d);
+  if (inside > 0.0) {
+    float rim = smoothstep(uR * 0.45, uR, d);
+    float ang = atan(dv.y, dv.x);
+    // a slow swirl turning the way positive charges curl
+    float sw = 0.5 + 0.5 * sin(ang * 9.0 - sgn * uTime * 1.1 + d * 0.12 * sgn);
+    sw = smoothstep(0.55, 1.0, sw) * smoothstep(uR * 0.3, uR * 0.55, d) * (1.0 - smoothstep(uR * 0.85, uR * 0.97, d));
+    field += tint * inside * (0.03 + 0.065 * rim * rim + 0.03 * sw);
+    field += tint * inside * (1.0 - smoothstep(0.0, uR * 0.25, d)) * 0.03;
+  }
+  if (uM.w < 1.4) {
+    float rr = uR * (0.15 + uM.w * 1.1);
+    float ring = exp(-pow((d - rr) * uK / (3.0 + 6.0 * uM.w), 2.0)) * pow(1.0 - uM.w / 1.4, 1.5);
+    field += tint * ring * 0.35;
+  }
+  vec2 uv = gl_FragCoord.xy / uRes - 0.5;
+  field *= 1.0 - 0.42 * pow(length(uv * vec2(1.0, 1.25)) * 1.25, 2.4);
+  o = vec4(field, 0.0);
 }`;
