@@ -1,6 +1,7 @@
 // WebGL2 chamber renderer: baked paper, fading float trail buffer with instanced track
 // segments, stateless GPU sparks and flashes, ambient mist, two-level glow, composite.
 import { program, target, freeTarget, bindTarget, texture } from './util.js';
+// clearTrails also clears the charge attachment (same framebuffer, both draw buffers).
 import * as S from './shaders.js';
 
 export const SEG_FLOATS = 10;   // x0 y0 x1 y1 | r g b intensity | width dash
@@ -71,10 +72,23 @@ export class GLRenderer {
     this.view = view;
     this.colors = colors;
     if (this.targets) for (const t of Object.values(this.targets)) freeTarget(gl, t);
+    if (this.chargeTex) gl.deleteTexture(this.chargeTex);
     const { pw, ph } = view;
     const q = (d) => [Math.max(1, Math.round(pw / d)), Math.max(1, Math.round(ph / d))];
     let trail = target(gl, pw, ph, this.fmt);
     if (!trail.ok) { freeTarget(gl, trail); this.floatOk = false; this.fmt = {}; trail = target(gl, pw, ph, this.fmt); }
+    // second attachment: charge density (r negatives, g positives) for the warmth where beams cross
+    this.chargeTex = texture(gl, pw, ph, this.floatOk ? { internal: gl.RG16F, format: gl.RG, type: gl.HALF_FLOAT } : {});
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trail.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.chargeTex, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.deleteTexture(this.chargeTex);
+      this.chargeTex = texture(gl, 1, 1);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.targets = {
       trail,
       paper: target(gl, pw, ph, {}),
@@ -214,12 +228,14 @@ export class GLRenderer {
     bindTarget(gl, null);
     C = this.fullscreen(P.comp);
     this.viewUniforms(C);
-    const texs = [T.paper.tex, this.gridTex, T.trail.tex, T.qa.tex, T.ea.tex];
-    const names = ['uPaper', 'uGrid', 'uTrail', 'uGlowA', 'uGlowB'];
+    const texs = [T.paper.tex, this.gridTex, T.trail.tex, T.qa.tex, T.ea.tex, this.chargeTex];
+    const names = ['uPaper', 'uGrid', 'uTrail', 'uGlowA', 'uGlowB', 'uCharge'];
     texs.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(C.u[names[i]], i); });
     gl.uniform1f(C.u.uTime, f.time);
     gl.uniform1f(C.u.uSweep, f.sweep);
     gl.uniform1f(C.u.uGridBoost, f.gridBoost);
+    gl.uniform1f(C.u.uFrozen, f.frozen ? 1 : 0);
+    gl.uniform1f(C.u.uParty, f.party || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
 

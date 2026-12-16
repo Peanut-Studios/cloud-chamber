@@ -39,8 +39,9 @@ void main() {
 
 export const CLEAR_FS = `${HEAD}
 uniform vec4 uColor;
-out vec4 o;
-void main() { o = uColor; }`;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 oQ;
+void main() { o = uColor; oQ = uColor; }`;
 
 // ---------- paper (baked once per resize) ----------
 export const PAPER_FS = `${HEAD}${COMMON}
@@ -77,8 +78,11 @@ void main() {
 
 // ---------- track segments (instanced) into the trail buffer ----------
 const SEG_EXPAND = `
-out vec2 vLocal; out float vHalf; out vec3 vCol; out float vI; out vec2 vWorld; out vec2 vDir; out float vDash;
-void emitSeg(vec2 a, vec2 b, float widthW, vec3 col, float inten, float dash, int corner) {
+out vec2 vLocal; out float vHalf; out vec3 vCol; out float vI; out vec2 vWorld; out vec2 vDir; out float vDash; out vec2 vQ;
+// style: 0 neutral solid, 1 dashed (gamma), 2 negative charge, 3 positive charge
+void emitSeg(vec2 a, vec2 b, float widthW, vec3 col, float inten, float style, int corner) {
+  float dash = style > 0.5 && style < 1.5 ? 1.0 : 0.0;
+  vQ = vec2(style > 1.5 && style < 2.5 ? 1.0 : 0.0, style > 2.5 ? 1.0 : 0.0);
   vec2 p0 = a * uK + uOff; vec2 p1 = b * uK + uOff;
   vec2 d = p1 - p0; float len = length(d);
   vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
@@ -103,17 +107,21 @@ ${SEG_EXPAND}
 void main() { emitSeg(aSeg.xy, aSeg.zw, aW.x, aCol.rgb, aCol.a, aW.y, gl_VertexID); }`;
 
 export const SEG_FS = `${HEAD}
-in vec2 vLocal; in float vHalf; in vec3 vCol; in float vI; in vec2 vWorld; in vec2 vDir; in float vDash;
-out vec4 o;
+in vec2 vLocal; in float vHalf; in vec3 vCol; in float vI; in vec2 vWorld; in vec2 vDir; in float vDash; in vec2 vQ;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 oQ;   // charge density: r negatives, g positives (where beams cross)
 void main() {
   float d = abs(vLocal.y);
   float a = 1.0 - smoothstep(vHalf - 0.7, vHalf + 0.7, d);
   a *= 1.0 - 0.45 * smoothstep(0.0, vHalf + 0.7, d);
+  // a hot core down the middle of thick tracks
+  a += 0.35 * exp(-d * d / max(vHalf * vHalf * 0.12, 0.08)) * step(1.6, vHalf);
   if (vDash > 0.5) {
     float s = dot(vWorld, vDir);
     a *= smoothstep(0.35, 0.45, fract(s / 6.0)) * (1.0 - smoothstep(0.62, 0.72, fract(s / 6.0)));
   }
   o = vec4(vCol * a * vI, a * vI);
+  oQ = vec4(vQ * a * vI, 0.0, 0.0);
 }`;
 
 // ---------- sparks: stateless GPU particles from a burst list, drawn as streaks into the trail ----------
@@ -241,8 +249,8 @@ void main() {
 
 // ---------- composite ----------
 export const COMP_FS = `${HEAD}${COMMON}
-uniform sampler2D uPaper; uniform sampler2D uGrid; uniform sampler2D uTrail; uniform sampler2D uGlowA; uniform sampler2D uGlowB;
-uniform float uTime; uniform float uSweep; uniform float uGridBoost;
+uniform sampler2D uPaper; uniform sampler2D uGrid; uniform sampler2D uTrail; uniform sampler2D uGlowA; uniform sampler2D uGlowB; uniform sampler2D uCharge;
+uniform float uTime; uniform float uSweep; uniform float uGridBoost; uniform float uFrozen; uniform float uParty;
 in vec2 vUv; out vec4 o;
 
 float droplets(vec2 w, float cell) {
@@ -287,13 +295,32 @@ void main() {
     grain = mix(grain, 0.15 + 1.9 * dr, 1.0 - smoothstep(0.08, 0.6, lum));
     col += T * grain;
   }
-  vec3 G = texture(uGlowA, vUv).rgb * 0.32 + texture(uGlowB, vUv).rgb * 0.42;
+  // chromatic warmth where opposite charges cross (both channels dense at once)
+  vec2 Q = texture(uCharge, vUv).rg;
+  float xq = sqrt(max(Q.r * Q.g, 0.0));
+  float warm = (1.0 - exp(-xq * 2.2));
+  col += vec3(1.0, 0.62, 0.30) * warm * 0.22 * (0.85 + 0.15 * sin(uTime * 3.0 + w.x * 0.15));
+
+  vec3 GA = texture(uGlowA, vUv).rgb; vec3 GB = texture(uGlowB, vUv).rgb;
+  vec3 G = GA * 0.34 + GB * 0.46;
   float gl = max(G.r, max(G.g, G.b));
   G *= (1.0 - exp(-gl * 1.4)) / max(gl * 1.4, 1e-4);
   col += G * vec3(0.8, 0.9, 1.0);
+  // beam cores: where the near glow is dense, a hot, tinted bloom that keeps its species colour
+  float ga = max(GA.r, max(GA.g, GA.b));
+  float core = smoothstep(0.18, 1.1, ga);
+  col += GA / max(ga, 1e-4) * core * core * 0.32;
+  col += vec3(1.0) * smoothstep(0.9, 2.6, ga) * 0.08;
+  // the run is won: the glow breathes through the spectrum
+  if (uParty > 0.0) {
+    vec3 hue = 0.5 + 0.5 * cos(6.2831 * (uTime * 0.35 - w.x / 320.0 + vec3(0.0, 0.33, 0.67)));
+    col += hue * (GA * 0.4 + GB * 0.9) * uParty;
+  }
 
   col += vec3(0.55, 0.75, 1.0) * sweepBand * 0.10;
 
+  // paused: the tracks hold still and a touch brighter, so they read through the pause veil
+  if (uFrozen > 0.5) col += T * 0.25;
   // vignette and soft shoulder
   vec2 vq = vUv - 0.5;
   float vig = 1.0 - 0.42 * pow(length(vq * vec2(1.0, 1.25)) * 1.25, 2.4);

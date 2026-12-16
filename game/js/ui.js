@@ -1,18 +1,20 @@
 // The page around the chamber: top bar, side panel, toolbar, brief card, banners,
 // floaters, toasts, tooltips and modals. Pure DOM, no game rules.
 import { LEVELS, SPECIES, THEME, WORLD, RULES } from './data.js';
+import { trackSvg, DIAGRAM } from './figures.js';
 
 export const $ = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, '0');
 
 // How each species looks in the chamber (field guide).
 const LOOK = {
-  em: 'tight spiral',
-  ep: 'tight spiral',
-  p: 'wide arc',
-  a: 'thick, stiff',
-  g: 'no track',
+  em: 'a tight spiral, winding in as it slows',
+  ep: 'a tight spiral, winding in as it slows',
+  p: 'a wide, steady arc',
+  a: 'thick, short, barely bends',
+  g: 'none, until it splits into an e⁻ e⁺ V',
 };
+const SHORT = { em: 'tight spiral', ep: 'tight spiral', p: 'wide arc', a: 'thick, stiff', g: 'no track · pair V' };
 const CHARGE = (q) => (q > 0 ? `+${q}` : q < 0 ? `−${-q}` : '0');
 
 export function speciesIn(level) {
@@ -20,32 +22,6 @@ export function speciesIn(level) {
   for (const e of level.emitters) for (const s of Object.keys(e.mix)) set.add(s);
   if (set.has('g')) { set.add('em'); set.add('ep'); }
   return ['em', 'ep', 'p', 'a', 'g'].filter((s) => set.has(s));
-}
-
-// A small drawing of the species' track in a ⊙ field: positives curl clockwise (down),
-// negatives the other way; curl radius grows with m/|q|; light ones spiral in as they slow.
-export function trackSvg(s, w = 84, h = 30) {
-  const sp = SPECIES[s];
-  const col = THEME.tracks[s];
-  if (!sp.q) {
-    return `<svg viewBox="0 0 ${w} ${h}" class="trk"><path d="M3 ${h / 2} H${w - 6}" stroke="${col}" stroke-width="1.2" stroke-dasharray="1.5 3.5" fill="none" opacity=".75"/><path d="M${w - 9} ${h / 2 - 3}l4 3-4 3" stroke="${col}" stroke-width="1.2" fill="none"/></svg>`;
-  }
-  const dir = Math.sign(sp.q);
-  let r = 7 * sp.m / Math.abs(sp.q);
-  let x = 2; let y = h / 2 - dir * Math.min(r, 10); let a = 0; let inField = false;
-  const pts = [[x, y]];
-  for (let i = 0; i < 600; i++) {
-    inField = inField || x > 22;
-    if (inField) a += dir * 0.6 / r;
-    x += Math.cos(a) * 0.6; y += Math.sin(a) * 0.6;
-    if (sp.drag > 0.08 && inField) r *= 0.995;
-    if (Math.abs(a) > 3.6 * Math.PI) break;
-    if (x < 0 || x > w - 1 || y < 0 || y > h || r < 1.6) break;
-    pts.push([x, y]);
-  }
-  const d = pts.map(([px, py], i) => `${i ? 'L' : 'M'}${px.toFixed(1)} ${py.toFixed(1)}`).join('');
-  const sw = s === 'a' ? 3.4 : s === 'p' ? 1.9 : 1;
-  return `<svg viewBox="0 0 ${w} ${h}" class="trk"><path d="${d}" stroke="${col}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 function where(d) {
@@ -73,13 +49,15 @@ export function buildLevel(game) {
         <div class="m-bar"><i id="mf${i}"></i><span class="ticks"></span></div>
       </div>
     </div>`).join('');
-  $('guide').innerHTML = speciesIn(lv).map((s) => {
+  const kinds = speciesIn(lv);
+  $('guide').innerHTML = kinds.map((s) => {
     const sp = SPECIES[s];
     return `<div class="g-row" data-tip="<h4>${sp.name} ${sp.sym}</h4>${sp.tip}<br>Track: ${LOOK[s]}.<br><em>${sp.points ? `${sp.points} pt each` : 'scores nothing itself'}</em>">
-      ${sym(s)}<div class="g-txt"><b>${sp.name}</b><span>charge ${CHARGE(sp.q)} · mass ${sp.m || '0'}</span></div>${trackSvg(s)}
+      ${sym(s)}<div class="g-txt"><b>${sp.name}</b><span>q ${CHARGE(sp.q)} · m ${sp.m || '0'}</span><span class="g-look">${SHORT[s]}</span></div>${trackSvg(s)}
     </div>`;
   }).join('');
   lastFill = [];
+  fitSide();
   lastTokens = '';
 }
 
@@ -90,8 +68,9 @@ const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 
 export function render(game, best, phase) {
   const lv = game.level;
-  setText($('expN'), `${game.levelIndex + 1}/${LEVELS.length}`);
-  setText($('score'), String(game.score));
+  const title = phase === 'title';
+  setText($('expN'), title ? `1/${LEVELS.length}` : `${game.levelIndex + 1}/${LEVELS.length}`);
+  setText($('score'), title ? '0' : String(game.score));
   setText($('best'), String(best));
   const t = Math.max(0, game.timeLeft);
   setText($('time'), phase === 'title' ? '—' : t.toFixed(1));
@@ -131,26 +110,6 @@ export function meterHit(det, good) {
   }
 }
 
-// ---------- floating text over the chamber (CSS px inside the stage box) ----------
-export function floater(x, y, text, kind = '') {
-  const box = $('floaters');
-  if (box.childElementCount > 40) return;
-  const el = document.createElement('div');
-  el.className = `floater ${kind}`;
-  el.textContent = text;
-  el.style.left = `${x}px`; el.style.top = `${y}px`;
-  box.appendChild(el);
-  setTimeout(() => el.remove(), 1000);
-}
-
-export function banner(text, kind = '', sub = '') {
-  const el = $('banner');
-  el.className = `banner ${kind}`;
-  el.innerHTML = `${text}${sub ? `<small>${sub}</small>` : ''}`;
-  void el.offsetWidth;
-  el.classList.add('show');
-}
-
 export function toast(text, kind = '') {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
@@ -178,6 +137,7 @@ export function hideBrief() { $('briefCard').classList.remove('on'); }
 
 // ---------- modals ----------
 export function modal(html, kind = '') {
+  $('modal').dataset.kind = kind;
   $('modalCard').className = `modal-card${kind ? ` m-${kind}` : ''}`;
   $('modalCard').innerHTML = html;
   $('modal').classList.add('on');
@@ -185,20 +145,6 @@ export function modal(html, kind = '') {
 }
 export function closeModal() { $('modal').classList.remove('on'); }
 export const modalOpen = () => $('modal').classList.contains('on');
-
-const DIAGRAM = (() => {
-  // ⊙ (sign +1): positives curl clockwise on screen, so a rightward + bends down, a − bends up.
-  const arc = (cx, down, col, dash = '') => `<path d="M${cx - 92} 70 Q${cx - 18} 70 ${cx + 6} ${down ? 112 : 28}" stroke="${col}" ${dash} stroke-width="2.4" fill="none" stroke-linecap="round" marker-end="url(#ah)"/>`;
-  const mag = (cx, s) => `<circle cx="${cx}" cy="70" r="40" class="dg-disk"/><circle cx="${cx}" cy="70" r="11" class="dg-core"/>${s > 0 ? `<circle cx="${cx}" cy="70" r="3.4" fill="currentColor"/>` : `<path d="M${cx - 6} 64l12 12M${cx + 6} 64l-12 12" stroke="currentColor" stroke-width="2.2"/>`}`;
-  return `<svg class="diagram" viewBox="0 0 440 150" aria-label="Diagram: a positive and a negative particle bend opposite ways, and flip when the magnet flips">
-    <defs><marker id="ah" viewBox="0 0 8 8" refX="5" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>
-    ${mag(112, 1)}${arc(112, true, THEME.tracks.ep)}${arc(112, false, THEME.tracks.em, 'stroke-dasharray="5 3"')}
-    ${mag(328, -1)}${arc(328, false, THEME.tracks.ep)}${arc(328, true, THEME.tracks.em, 'stroke-dasharray="5 3"')}
-    <text x="112" y="140" class="dg-lbl">⊙ CLICK TO PLACE</text><text x="328" y="140" class="dg-lbl">⊗ CLICK AGAIN TO FLIP</text>
-    <text x="150" y="122" class="dg-q" fill="${THEME.tracks.ep}">+</text><text x="150" y="28" class="dg-q" fill="${THEME.tracks.em}">−</text>
-    <text x="366" y="28" class="dg-q" fill="${THEME.tracks.ep}">+</text><text x="366" y="122" class="dg-q" fill="${THEME.tracks.em}">−</text>
-  </svg>`;
-})();
 
 export function titleHtml(best) {
   return `<div class="eyebrow">LAB NOTEBOOK · RUN SHEET Nº 1</div>
@@ -250,6 +196,13 @@ export function initTips() {
 }
 
 // ---------- layout: the 16:9 chamber fills the space it can ----------
+// Drop the optional lines of the side panel when it would not fit beside the chamber.
+export function fitSide() {
+  const col = document.querySelector('.col-side');
+  col.classList.remove('crowded');
+  if (col.scrollHeight > col.clientHeight + 1) col.classList.add('crowded');
+}
+
 export function fit(scene) {
   const W = window.innerWidth; const H = window.innerHeight;
   const wide = W >= 900;
@@ -259,7 +212,7 @@ export function fit(scene) {
   document.documentElement.style.setProperty('--side', `${side}px`);
   const availW = wide ? W - side - 14 * 3 - 12 : W - 16 - 12;
   const availH = wide ? H - top - 14 * 3 - tool - 12 : Infinity;
-  let w = Math.min(1100, availW, availH * 16 / 9);
+  let w = Math.min(1640, availW, availH * 16 / 9);
   w = Math.max(240, Math.floor(w));
   const h = Math.round(w * 9 / 16);
   const wrap = $('stageWrap');
@@ -267,4 +220,5 @@ export function fit(scene) {
   document.documentElement.style.setProperty('--stage-h', `${h}px`);
   document.documentElement.style.setProperty('--fs', `${Math.max(0.7, Math.min(1.25, w / 880))}`);
   scene.resize(w, h, Math.min(2.5, window.devicePixelRatio || 1));
+  fitSide();
 }

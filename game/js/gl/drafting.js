@@ -331,9 +331,21 @@ function drawDetectors(c, v, sc, game) {
     if (horiz) c.fillRect(fx, fy, fw * f, fh);
     else c.fillRect(fx, fy + fh * (1 - f), fw, fh * f);
     if (st.full > 0) {
-      const pulse = 0.5 + 0.5 * Math.sin(sc.time * 6);
-      c.fillStyle = rgba(THEME.good, 0.25 + 0.25 * pulse);
+      // full: a solid, steady green glow over the whole housing (a slow breath, no flicker)
+      const breath = 0.5 + 0.5 * Math.sin(sc.time * 2.4);
+      c.save();
+      c.shadowColor = THEME.good;
+      c.shadowBlur = (16 + 8 * breath) * v.dpr * st.full;
+      c.fillStyle = rgba(THEME.good, (0.82 + 0.12 * breath) * st.full);
       c.fillRect(d.x, d.y, d.w, d.h);
+      c.restore();
+      // a bright sheen sweeping along it
+      const sh = (sc.time * 0.7) % 1.6 - 0.3;
+      c.save(); c.beginPath(); c.rect(d.x, d.y, d.w, d.h); c.clip();
+      c.fillStyle = `rgba(255,255,255,${0.45 * st.full})`;
+      if (horiz) c.fillRect(d.x + d.w * sh, d.y, Math.max(3, d.w * 0.08), d.h);
+      else c.fillRect(d.x, d.y + d.h * (1 - sh), d.w, Math.max(3, d.h * 0.08));
+      c.restore();
     }
     if (st.bad > 0.01) { c.fillStyle = rgba(THEME.bad, 0.65 * st.bad); c.fillRect(d.x, d.y, d.w, d.h); }
     if (st.good > 0.01 || st.full > 0) {
@@ -371,7 +383,39 @@ function drawDetectors(c, v, sc, game) {
     c.textAlign = 'left';
     c.fillText(cnt, x0 + symW, L.y + 0.15);
     c.restore();
+    if (done && st.stamp >= 0) {
+      // rubber stamp with a check mark, slammed down next to the label
+      const right = L.align !== 'right';
+      const sx = right ? x0 + tw + padX + 5.2 : x0 - padX - 5.2;
+      drawStamp(c, v, sx, L.y, st.stamp);
+    }
   });
+}
+
+function drawStamp(c, v, x, y, t) {
+  // t: 0..1 animation. Drops from big and faint to its size with a small overshoot.
+  const e = Math.min(1, t / 0.55);
+  const s = e < 1 ? 2.4 - 1.5 * e * e : 0.9 + 0.1 * Math.min(1, (t - 0.55) / 0.45);
+  const a = Math.min(1, e * 1.6);
+  const r = 3.6;
+  c.save();
+  c.translate(x, y);
+  c.rotate(-0.18);
+  c.scale(s, s);
+  c.globalAlpha = a;
+  c.shadowColor = THEME.good;
+  c.shadowBlur = 8 * v.dpr;
+  c.fillStyle = rgba(THEME.paperDeep, 0.9);
+  c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
+  c.strokeStyle = THEME.good;
+  c.lineWidth = cssU(v, 1.6);
+  c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke();
+  c.lineWidth = cssU(v, 0.8);
+  c.beginPath(); c.arc(0, 0, r - 0.9, 0, TAU); c.stroke();
+  c.lineWidth = cssU(v, 2.4);
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(-1.7, 0.1); c.lineTo(-0.5, 1.4); c.lineTo(1.9, -1.5); c.stroke();
+  c.restore();
 }
 
 function curlArrows(c, v, x, y, r, sign, time, alpha, color) {
@@ -453,10 +497,17 @@ export function drawMagnet(c, v, m, { time, hover, drag, ghost = false, index = 
     c.fillStyle = INK_A(a * 0.7);
     c.beginPath(); c.arc(sx, sy, 0.6, 0, TAU); c.fill();
     setFont(c, v, 2.4, { weight: 600, minCss: 8.5 });
+    const label = `M${index + 1} ${m.sign > 0 ? '⊙ +B' : '⊗ −B'}`;
+    const lx = hx + (right ? -6.5 : 6.5);
+    const lw = c.measureText(label).width;
+    // a dark plate so the label reads over a bright beam
+    c.fillStyle = rgba(THEME.paperDeep, 0.72 * a);
+    const fh = fsz(v, 2.4, 8.5);
+    c.fillRect(right ? lx - 0.6 : lx - lw - 0.6, ey - 0.3 - fh * 1.05, lw + 1.2, fh * 1.05);
     c.fillStyle = INK_A(a);
     c.textAlign = right ? 'left' : 'right';
     c.textBaseline = 'bottom';
-    c.fillText(`M${index + 1} ${m.sign > 0 ? '⊙ +B' : '⊗ −B'}`, hx + (right ? -6.5 : 6.5), ey - 0.5);
+    c.fillText(label, lx, ey - 0.5);
   }
   // radius dimension on hover / drag / ghost
   if (hi || ghost) {
@@ -544,10 +595,12 @@ export function drawLive(c, v, sc, game) {
     c.lineWidth = cssU(v, 1);
     c.beginPath(); c.moveTo(g.x - 5, g.y); c.lineTo(g.x + 5, g.y); c.moveTo(g.x, g.y - 5); c.lineTo(g.x, g.y + 5); c.stroke();
   }
-  // hovered magnet hint
-  if (sc.hoverId != null && sc.dragId == null) {
+  // hovered magnet hint: only while hovering, and only for the first few interactions (scene.hintA)
+  if (sc.hoverId != null && sc.dragId == null && sc.hintA > 0.01 && game.phase === 'run') {
     const m = game.magnets.find((k) => k.id === sc.hoverId);
     if (m) {
+      c.save();
+      c.globalAlpha = sc.hintA;
       setFont(c, v, 2.1, { minCss: 9 });
       const t = 'CLICK flip · DRAG move · RIGHT-CLICK remove';
       const tw = c.measureText(t).width;
@@ -558,6 +611,7 @@ export function drawLive(c, v, sc, game) {
       c.fillStyle = INK_A(0.9);
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText(t, x, y + 0.1);
+      c.restore();
     }
   }
 
