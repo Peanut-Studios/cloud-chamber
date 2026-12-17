@@ -5,14 +5,15 @@
 import os from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { RULES, SPECIES, LEVELS, WORLD } from '../game/js/data.js';
-import { Game, fieldAt, advance, outcome, makeParticle, trace } from '../game/js/logic.js';
+import { Game, fieldAt, advance, outcome, makeParticle, trace, starsFor } from '../game/js/logic.js';
 import { Bot } from '../game/js/bot.js';
 
 const STEP = RULES.dt;
 
-// One bot game. single = stop after the first experiment. Returns a plain summary.
-function play(seed, botOpts, start = 0, single = false, maxSeconds = 600) {
-  const g = new Game(seed, start);
+// One bot game. single = level mode (one experiment, the game ends on its clear or its
+// clock); otherwise the whole campaign from start. Returns a plain summary.
+function play(seed, botOpts, start = 0, single = false, maxSeconds = 900) {
+  const g = new Game(seed, start, { single });
   const bot = new Bot(botOpts);
   let peak = 0; let lvT0 = 0;
   const clearAt = [];
@@ -35,7 +36,7 @@ function play(seed, botOpts, start = 0, single = false, maxSeconds = 600) {
   const cleared = g.won ? LEVELS.length - start : clearAt.length;
   return {
     seed, start, won: g.won, over: g.over, score: g.score, elapsed: g.elapsed, levelIndex: g.levelIndex,
-    cleared, clearAt, peak, filled: g.filled.slice(), magnets: g.magnets.length,
+    cleared, clearAt, peak, filled: g.filled.slice(), magnets: g.magnets.length, stars: g.stars || 0, phase: g.phase,
     thinkMs: bot.thinkMs, plans: bot.plans,
   };
 }
@@ -112,12 +113,13 @@ async function main() {
   }
   {
     // pair production conserves charge: every conversion makes one e- and one e+
-    const g = new Game(3, 3);
+    const PP = LEVELS.findIndex((lv) => lv.name === 'Pair Production');
+    const g = new Game(3, PP);
     const seen = new Map();
     for (let i = 0; i < 8 * 60; i++) { g.step(); for (const p of g.parts) if (!seen.has(p.id)) seen.set(p.id, p.s); }
     const n = (s) => [...seen.values()].filter((v) => v === s).length;
     check(g.stats.pairs > 50 && n('em') === n('ep') && n('em') === g.stats.pairs, `pair production makes e-/e+ in equal numbers (${g.stats.pairs} pairs, ${n('em')} e-, ${n('ep')} e+)`);
-    const tr = trace(LEVELS[3], [], 'g', 4, 90, 0, 0.5);
+    const tr = trace(LEVELS[PP], [], 'g', 4, 90, 0, 0.5);
     check(tr.length === 2 && tr.map((o) => o.s).sort().join() === 'em,ep', 'trace: a converted gamma gives an e- and an e+');
   }
 
@@ -177,17 +179,63 @@ async function main() {
     let worst = 0;
     LEVELS.forEach((lv, L) => { const g = new Game(5, L); while (!g.over) g.step(); lv.detectors.forEach((d, i) => { worst = Math.max(worst, g.filled[i] / d.need); }); });
     check(worst < 0.05, `with zero magnets no detector fills (best ${(worst * 100).toFixed(1)}% of its need)`);
+    // and level by level in level mode, with another seed
+    const bad = [];
+    LEVELS.forEach((lv, L) => {
+      const g = new Game(11, L, { single: true });
+      while (!g.over) g.step();
+      const top = Math.max(...lv.detectors.map((d, i) => g.filled[i] / d.need));
+      if (top >= 0.05 || g.won) bad.push(`${lv.name} ${(top * 100).toFixed(0)}%`);
+    });
+    check(!bad.length, `zero magnets fill nothing on every level, one at a time${bad.length ? ` (${bad.join(', ')})` : ''}`);
+  }
+
+  // ---------- level mode ----------
+  {
+    const L = 2;
+    const g = new Game(1, L, { single: true });
+    check(g.single && g.levelIndex === L && g.phase === 'run' && g.timeLeft === LEVELS[L].time, 'level mode starts the chosen experiment');
+    g.place(100, 60);
+    for (let i = 0; i < 60; i++) g.step();
+    g.filled = LEVELS[L].detectors.map((d) => d.need);
+    g.step();
+    const types = g.events.map((e) => e.type);
+    const ev = g.events.find((e) => e.type === 'clear');
+    check(g.won && g.over && g.phase === 'won' && types.indexOf('clear') >= 0 && types.indexOf('clear') < types.indexOf('won'), 'in level mode a clear ends the game as won (clear, then won)');
+    check(ev && ev.stars >= 1 && ev.stars <= 3 && g.stars === ev.stars && ev.level === L, `the clear carries 1 to 3 stars (${ev && ev.stars})`);
+    const e = g.elapsed; g.step();
+    check(g.elapsed === e && g.levelIndex === L, 'no next experiment follows in level mode');
+    const t = new Game(1, LEVELS.length - 1, { single: true });
+    while (!t.over) t.step();
+    check(t.phase === 'over' && !t.won && near(t.elapsed, LEVELS[LEVELS.length - 1].time, 0.01), 'in level mode the clock running out still loses');
+    const c = new Game(1, 0);
+    c.filled = LEVELS[0].detectors.map((d) => d.need); c.step();
+    check(!c.single && c.phase === 'break' && !c.won, 'campaign mode (no options) still goes on after a clear');
+  }
+  {
+    const lv = { time: 40 };
+    const s = (left) => starsFor(lv, left);
+    check(s(0) === 1 && s(40 * RULES.star2 - 0.01) === 1, 'a slow clear is 1 star');
+    check(s(40 * RULES.star2) === 2 && s(40 * RULES.star3 - 0.01) === 2, `2 stars from ${RULES.star2 * 100}% of the clock left`);
+    check(s(40 * RULES.star3) === 3 && s(40) === 3, `3 stars from ${RULES.star3 * 100}% of the clock left`);
+    check(RULES.star2 > 0 && RULES.star2 < RULES.star3 && RULES.star3 < 1, 'star thresholds are ordered fractions');
   }
 
   // ---------- content ----------
   {
     const rates = LEVELS.map((lv) => lv.emitters.reduce((t, e) => t + e.rate, 0));
-    check(LEVELS.length === 5, 'a run is 5 experiments');
+    check(LEVELS.length === 12, `there are 12 experiments (${LEVELS.length})`);
+    check(LEVELS.every((lv) => typeof lv.chapter === 'string' && lv.chapter.length > 0), 'every experiment has a chapter');
+    const chapters = [...new Set(LEVELS.map((lv) => lv.chapter))];
+    check(chapters.every((ch) => { const ix = LEVELS.map((lv, i) => (lv.chapter === ch ? i : -1)).filter((i) => i >= 0); return ix[ix.length - 1] - ix[0] === ix.length - 1; }), `chapters run in blocks (${chapters.join(', ')})`);
+    check(new Set(LEVELS.map((lv) => lv.name)).size === LEVELS.length && LEVELS.every((lv) => lv.brief), 'experiments have unique names and a brief');
+    check(LEVELS.every((lv) => lv.time >= 25 && lv.time <= 45), `each experiment's clock is 25 to 45 s (${LEVELS.map((lv) => lv.time).join(', ')})`);
+    check(LEVELS.every((lv) => lv.emitters.every((e) => e.x >= 0 && e.y >= 0 && e.x <= WORLD.w && e.y <= WORLD.h)), 'every emitter is inside the chamber');
     check(rates.every((r) => r >= 60 && r <= 140), `emitters pour 60 to 140 particles a second (${rates.join(', ')})`);
     check(LEVELS.every((lv, i) => i === 0 || lv.magnets >= LEVELS[i - 1].magnets), 'the magnet budget never shrinks');
     const ok = LEVELS.every((lv) => lv.detectors.every((d) => d.need > 0 && d.accept.every((s) => SPECIES[s]) && d.x >= 0 && d.y >= 0 && d.x + d.w <= WORLD.w && d.y + d.h <= WORLD.h));
     check(ok, 'every detector is inside the chamber and accepts real species');
-    const kinds = new Set(LEVELS[4].emitters.flatMap((e) => Object.keys(e.mix)));
+    const kinds = new Set(LEVELS[LEVELS.length - 1].emitters.flatMap((e) => Object.keys(e.mix)));
     check(['em', 'ep', 'p', 'a'].every((s) => kinds.has(s)), 'the last experiment has all four charged kinds');
   }
 
@@ -201,7 +249,8 @@ async function main() {
     check(c.score !== a.score, 'different seeds give different runs');
   }
 
-  const PER = 20; const RUNS = 100;
+  // Level mode: each experiment alone, PER seeds. Campaign: RUNS whole runs of all 12.
+  const PER = 20; const RUNS = 60;
   const jobs = [];
   for (let L = 0; L < LEVELS.length; L++) for (let s = 1; s <= PER; s++) jobs.push({ seed: s * 104729 + L, bot: { seed: s + 1000 * L }, start: L, single: true });
   for (let s = 1; s <= RUNS; s++) jobs.push({ seed: s * 7919, bot: { seed: s }, start: 0, single: false });
@@ -216,9 +265,11 @@ async function main() {
     const times = wins.map((r) => r.clearAt[0]).sort((x, y) => x - y);
     const med = times.length ? times[times.length >> 1] : NaN;
     const think = rs.reduce((t, r) => t + r.thinkMs / Math.max(1, r.plans), 0) / rs.length;
+    const stars = rs.reduce((t, r) => t + r.stars, 0) / rs.length;
     perLevel.push(wins.length / rs.length);
-    console.log(`  exp ${L + 1} ${LEVELS[L].name.padEnd(16)} bot clears ${wins.length}/${rs.length}, median ${med.toFixed(1)} s of ${LEVELS[L].time} s, search ${think.toFixed(0)} ms, peak ${Math.max(...rs.map((r) => r.peak))} particles`);
-    check(wins.length >= rs.length * (L < 4 ? 0.8 : 0.5), `the bot clears experiment ${L + 1} on its own in most seeds (${wins.length}/${rs.length})`);
+    console.log(`  exp ${String(L + 1).padStart(2)} ${LEVELS[L].chapter.padEnd(7)} ${LEVELS[L].name.padEnd(16)} bot clears ${wins.length}/${rs.length}, median ${med.toFixed(1)} s of ${LEVELS[L].time} s, avg stars ${stars.toFixed(2)}, search ${think.toFixed(0)} ms, peak ${Math.max(...rs.map((r) => r.peak))} particles`);
+    check(rs.every((r) => r.over && (r.won ? r.phase === 'won' && r.stars >= 1 && r.stars <= 3 : r.phase === 'over')), `level mode ends experiment ${L + 1} as won (with stars) or over`);
+    check(wins.length >= rs.length * (L < 9 ? 0.8 : 0.5), `the bot clears experiment ${L + 1} on its own in most seeds (${wins.length}/${rs.length})`);
     check(!times.length || med > 8, `experiment ${L + 1} is not instant for the bot (median ${med.toFixed(1)} s)`);
   }
   check(perLevel[0] >= perLevel[LEVELS.length - 1] && perLevel[0] >= 0.95, 'the first experiment is the easiest');
@@ -227,16 +278,21 @@ async function main() {
   const won = runs.filter((r) => r.won);
   const avg = (list, f) => list.reduce((t, r) => t + f(r), 0) / Math.max(1, list.length);
   const reached = LEVELS.map((_, L) => runs.filter((r) => r.cleared >= L).length);
+  const medT = (L) => { const rs = singles.filter((r) => r.start === L && r.cleared > 0).map((r) => r.clearAt[0]).sort((x, y) => x - y); return rs.length ? rs[rs.length >> 1] / LEVELS[L].time : 0; };
+  const firstHalf = LEVELS.slice(0, 6).reduce((t, _, L) => t + medT(L), 0) / 6;
+  const secondHalf = LEVELS.slice(6).reduce((t, _, L) => t + medT(L + 6), 0) / (LEVELS.length - 6);
+  check(secondHalf > firstHalf, `the curve rises: the bot needs more of the clock in experiments 7-12 (${(secondHalf * 100).toFixed(0)}%) than in 1-6 (${(firstHalf * 100).toFixed(0)}%)`);
   const passed = LEVELS.map((_, L) => runs.filter((r) => r.cleared > L).length);
   const peak = Math.max(...runs.map((r) => r.peak));
   const think = avg(runs, (r) => r.thinkMs / Math.max(1, r.plans));
   console.log(`balance: ${N} bot runs: win ${(100 * won.length / N).toFixed(0)}%, avg score ${avg(runs, (r) => r.score).toFixed(0)}, avg experiments cleared ${avg(runs, (r) => r.cleared).toFixed(2)}, avg run ${avg(runs, (r) => r.elapsed).toFixed(0)} s (won runs ${avg(won, (r) => r.elapsed).toFixed(0)} s), peak live particles ${peak}, search ${think.toFixed(0)} ms`);
   console.log(`  per experiment (cleared/reached): ${LEVELS.map((_, L) => `${L + 1}: ${passed[L]}/${reached[L]}`).join('  ')}`);
   check(N === RUNS && runs.every((r) => r.over), `all ${RUNS} bot runs end`);
-  check(won.length >= 0.4 * N && won.length <= 0.75 * N, `the bot wins 40 to 75% of runs (${won.length}/${N})`);
+  // A 12-experiment campaign: one slip anywhere ends it, so the band is wider than per level.
+  check(won.length >= 0.25 * N && won.length <= 0.85 * N, `the bot wins 25 to 85% of whole campaigns (${won.length}/${N})`);
   const wonT = avg(won, (r) => r.elapsed);
-  check(wonT >= 100 && wonT <= 200, `a winning run lasts 100 to 200 s (${wonT.toFixed(0)} s)`);
-  check(avg(runs, (r) => r.cleared) >= 3, 'the bot gets deep into the run on average');
+  check(wonT >= 220 && wonT <= 420, `a winning campaign lasts 220 to 420 s (${wonT.toFixed(0)} s)`);
+  check(avg(runs, (r) => r.cleared) >= 7, `the bot gets deep into the campaign on average (${avg(runs, (r) => r.cleared).toFixed(1)} of ${LEVELS.length})`);
   check(peak > 300 && peak < RULES.maxParticles, `the chamber is busy but under the particle cap (peak ${peak})`);
   check(think < 250, `the bot's search is quick (${think.toFixed(0)} ms per experiment)`);
 

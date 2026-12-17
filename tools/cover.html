@@ -16,12 +16,13 @@
 import { Game } from '../game/js/logic.js';
 import { Bot } from '../game/js/bot.js';
 import { Scene } from '../game/js/scene.js';
-import { RULES } from '../game/js/data.js';
+import { RULES, LEVELS } from '../game/js/data.js';
 await document.fonts.load('800 40px "Big Shoulders Stencil"');
 await document.fonts.load('500 16px "Plex Mono"');
 const scene = new Scene(document.getElementById('gl'), document.getElementById('ov'));
 scene.resize(870, 489, 1);
-const game = new Game(7, 4);
+const pick = LEVELS.findIndex((l) => l.name === 'Crossfire');
+const game = new Game(7, pick >= 0 ? pick : LEVELS.length - 1);
 const bot = new Bot({ seed: 3 });
 for (let i = 0; i < 60 * 9; i++) {
   game.step(RULES.dt);

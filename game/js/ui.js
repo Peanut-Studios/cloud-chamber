@@ -1,7 +1,7 @@
 // The page around the chamber: top bar, side panel, toolbar, brief card, banners,
 // floaters, toasts, tooltips and modals. Pure DOM, no game rules.
 import { LEVELS, SPECIES, THEME, WORLD, RULES } from './data.js';
-import { trackSvg, DIAGRAM } from './figures.js';
+import { trackSvg } from './figures.js';
 
 export const $ = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -40,7 +40,6 @@ export function buildLevel(game) {
   $('sideN').textContent = pad2(n);
   $('sideName').textContent = lv.name;
   $('sideBrief').textContent = lv.brief;
-  $('expName').textContent = lv.name;
   $('meters').innerHTML = lv.detectors.map((d, i) => `
     <div class="meter" id="m${i}" data-tip="<h4>${d.accept.map((s) => SPECIES[s].name).join(' / ')} detector</h4>On the ${where(d)}. Wants ${d.need} ${d.accept.map((s) => SPECIES[s].sym).join(' or ')}. A wrong particle knocks it back ${RULES.wrongPenalty}.">
       <div class="m-sym">${d.accept.map(sym).join('')}</div>
@@ -66,15 +65,17 @@ let lastFill = [];
 let lastTokens = '';
 const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 
-export function render(game, best, phase) {
+export function render(game, best, phase, bestLbl = 'BEST') {
   const lv = game.level;
-  const title = phase === 'title';
-  setText($('expN'), title ? `1/${LEVELS.length}` : `${game.levelIndex + 1}/${LEVELS.length}`);
-  setText($('score'), title ? '0' : String(game.score));
+  const menu = phase === 'title' || phase === 'levels';
+  setText($('expN'), menu ? `—/${LEVELS.length}` : `${game.levelIndex + 1}/${LEVELS.length}`);
+  setText($('expName'), menu ? 'Run sheets' : lv.name);
+  setText($('score'), menu ? '0' : String(game.score));
   setText($('best'), String(best));
+  setText($('bestLbl'), bestLbl);
   const t = Math.max(0, game.timeLeft);
-  setText($('time'), phase === 'title' ? '—' : t.toFixed(1));
-  $('timeBar').style.transform = `scaleX(${phase === 'title' ? 1 : t / lv.time})`;
+  setText($('time'), menu ? '—' : t.toFixed(1));
+  $('timeBar').style.transform = `scaleX(${menu ? 1 : t / lv.time})`;
   $('chipTime').classList.toggle('low', phase === 'play' && game.phase === 'run' && t < 8);
   lv.detectors.forEach((d, i) => {
     const f = game.filled[i];
@@ -85,7 +86,7 @@ export function render(game, best, phase) {
     $(`mv${i}`).textContent = String(f);
     $(`m${i}`).classList.toggle('full', f >= d.need);
   });
-  const left = phase === 'title' ? lv.magnets : game.magnetsLeft;
+  const left = menu ? lv.magnets : game.magnetsLeft;
   const tk = `${left}/${lv.magnets}`;
   if (tk !== lastTokens) {
     lastTokens = tk;
@@ -145,39 +146,6 @@ export function modal(html, kind = '') {
 }
 export function closeModal() { $('modal').classList.remove('on'); }
 export const modalOpen = () => $('modal').classList.contains('on');
-
-export function titleHtml(best) {
-  return `<div class="eyebrow">LAB NOTEBOOK · RUN SHEET Nº 1</div>
-    <h1 class="title">CLOUD<span>CHAMBER</span></h1>
-    <p class="pitch">Beams of electrons, positrons, protons and alphas pour through a chamber of vapour.
-    Drop <b>magnets</b> into the stream and bend every particle into its detector before the clock runs out.
-    Charge sets the turn, mass sets the radius.</p>
-    ${DIAGRAM}
-    <ul class="how"><li><kbd>click</kbd> place a magnet</li><li><kbd>click</kbd> it again to flip ⊙/⊗</li><li><kbd>drag</kbd> move</li><li><kbd>right-click</kbd> remove</li></ul>
-    <button class="btn primary big" data-act="start">PLAY <small>Space</small></button>
-    <div class="best-line">BEST ${best} · 5 EXPERIMENTS · ABOUT 3 MINUTES</div>`;
-}
-
-export function endHtml({ won, score, best, newBest, cleared, run, levelName }) {
-  return `<div class="eyebrow">${won ? 'RUN COMPLETE' : `EXPERIMENT ${pad2(cleared + 1)} · ${levelName.toUpperCase()}`}</div>
-    <h1 class="title ${won ? 'won' : 'lost'}">${won ? 'ALL FIVE<span>CLEARED</span>' : 'OUT OF<span>TIME</span>'}</h1>
-    <p class="pitch">${won ? 'Every beam sorted. The chamber notebook is complete.' : 'The clock ran out before every detector filled. The tracks fade; the notes remain.'}</p>
-    <div class="stats-grid">
-      <div class="hero"><span>SCORE</span><b>${score}</b>${newBest ? '<em>NEW BEST</em>' : ''}</div>
-      <div><span>CLEARED</span><b>${cleared}/${LEVELS.length}</b></div>
-      <div><span>BEST</span><b>${best}</b></div>
-      <div><span>SORTED</span><b>${run.good}</b></div>
-      <div><span>WRONG</span><b>${run.wrong}</b></div>
-      <div><span>PAIRS</span><b>${run.pairs}</b></div>
-    </div>
-    <button class="btn primary big" data-act="start">PLAY AGAIN <small>Space</small></button>`;
-}
-
-export function pauseHtml() {
-  return `<div class="eyebrow">CHAMBER SEALED</div><h1 class="title small">PAUSED</h1>
-    <p class="pitch">The beam is held. Nothing moves until you resume.</p>
-    <div class="btn-row"><button class="btn primary" data-act="resume">RESUME <small>Esc</small></button><button class="btn" data-act="start">RESTART</button></div>`;
-}
 
 // ---------- tooltips: any element with data-tip (HTML allowed) ----------
 export function initTips() {
