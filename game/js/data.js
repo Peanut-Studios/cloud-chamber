@@ -15,6 +15,8 @@ export const RULES = {
   breakTime: 2.2,      // seconds between experiments
   bonusPerSecond: 10,  // clear bonus per second left
   wrongPenalty: 1,     // a wrong particle knocks this many off the detector's count
+  star2: 0.2,          // fraction of the clock left for 2 stars
+  star3: 0.4,          // and for 3 stars
   dt: 1 / 60,
 };
 

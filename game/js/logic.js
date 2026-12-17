@@ -85,8 +85,10 @@ export function trace(level, magnets, s, x, y, angle, convertAt = -1, maxT = RUL
 }
 
 export class Game {
-  constructor(seed = 0, startLevel = 0) {
+  // opts.single: play only this one experiment (level mode); clearing it wins the game.
+  constructor(seed = 0, startLevel = 0, opts = {}) {
     this.seed = seed;
+    this.single = !!opts.single;
     this.rng = makeRng(seed);
     this.score = 0;
     this.elapsed = 0;
@@ -243,8 +245,9 @@ export class Game {
   clear() {
     const bonus = Math.ceil(this.timeLeft) * RULES.bonusPerSecond;
     this.score += bonus;
-    this.events.push({ type: 'clear', level: this.levelIndex, bonus });
-    if (this.levelIndex >= LEVELS.length - 1) {
+    this.stars = starsFor(this.level, this.timeLeft);
+    this.events.push({ type: 'clear', level: this.levelIndex, bonus, stars: this.stars });
+    if (this.single || this.levelIndex >= LEVELS.length - 1) {
       this.phase = 'won';
       this.won = true;
       this.over = true;
@@ -254,6 +257,12 @@ export class Game {
       this.breakLeft = RULES.breakTime;
     }
   }
+}
+
+// Stars for clearing a level with timeLeft seconds to spare: 1 for a clear, more for speed.
+export function starsFor(level, timeLeft) {
+  const f = timeLeft / level.time;
+  return f >= RULES.star3 ? 3 : f >= RULES.star2 ? 2 : 1;
 }
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
