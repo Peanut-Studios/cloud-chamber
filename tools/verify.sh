@@ -19,7 +19,7 @@ size=$(du -sk build/web | cut -f1)
 echo "build/web: ${size} KB"
 [ "$size" -lt 10240 ] || { echo "web build over 10 MB"; exit 1; }
 
-echo "== browser smoke test (bot clicks through a whole run)"
+echo "== browser smoke test (bot plays levels by clicking)"
 node tests/smoke.mjs build/web
 
 echo "VERIFY PASS"
